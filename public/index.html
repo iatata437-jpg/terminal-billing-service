@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Учет терминалов и оплат</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <section class="login-screen" id="loginScreen">
+      <form class="login-card" id="loginForm">
+        <div>
+          <span class="brand__mark">T</span>
+          <h1>Terminal Billing</h1>
+          <p>Вход через логин и пароль Vendotek</p>
+        </div>
+        <label>
+          Логин
+          <input id="loginEmail" type="email" autocomplete="username" required />
+        </label>
+        <label>
+          Пароль
+          <input id="loginPassword" type="password" autocomplete="current-password" required />
+        </label>
+        <button type="submit">Войти</button>
+        <p class="form-message" id="loginMessage"></p>
+      </form>
+    </section>
+
+    <aside class="sidebar app-only hidden">
+      <div class="brand">
+        <span class="brand__mark">T</span>
+        <div>
+          <strong>Terminal Billing</strong>
+          <small>учет обслуживания</small>
+        </div>
+      </div>
+      <button class="nav-button active" data-view="clients">Клиенты и оплаты</button>
+      <button class="nav-button" data-view="terminals">Статусы терминалов</button>
+    </aside>
+
+    <main class="shell app-only hidden">
+      <header class="topbar">
+        <div>
+          <h1>Клиентская база</h1>
+          <p>Тарифы: <strong id="servicePrice">аренда 1200 сом, обслуживание 450 сом</strong> за терминал в месяц</p>
+        </div>
+        <div class="topbar-actions">
+          <div class="user-pill" id="userPill"></div>
+          <button type="button" class="ghost" id="refreshData">Обновить</button>
+          <button type="button" class="ghost" id="logoutButton">Выйти</button>
+          <div class="period">Период: <strong id="period"></strong></div>
+        </div>
+      </header>
+
+      <div class="sync-status" id="syncStatus"></div>
+
+      <section class="metrics" id="metrics"></section>
+
+      <section class="view active" id="clientsView">
+        <div class="section-head">
+          <h2>Клиенты</h2>
+          <div class="section-actions">
+            <button type="button" id="addClientButton">Добавить</button>
+            <input id="clientSearch" type="search" placeholder="Поиск по клиенту, городу или телефону" />
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Клиент</th>
+                <th>Терминалы</th>
+                <th>Тип</th>
+                <th>К оплате</th>
+                <th>Оплачено</th>
+                <th>Статус</th>
+                <th>Действие</th>
+              </tr>
+            </thead>
+            <tbody id="clientsTable"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="view" id="clientDetailView">
+        <div class="section-head">
+          <div>
+            <button type="button" class="ghost back-button" id="backToClients">Назад к клиентам</button>
+            <h2 id="clientDetailTitle">Клиент</h2>
+            <p class="client-meta" id="clientDetailMeta"></p>
+          </div>
+        </div>
+        <div class="client-profile-card" id="clientProfileCard"></div>
+        <div class="client-tabs">
+          <button type="button" class="active" data-client-tab="terminals">Терминалы</button>
+          <button type="button" data-client-tab="transactions">Транзакции</button>
+          <button type="button" data-client-tab="reports">Отчетность</button>
+        </div>
+        <div class="client-tab-panel active" id="clientTerminalsPanel">
+          <div class="terminal-detail-list" id="clientTerminalList"></div>
+        </div>
+        <div class="client-tab-panel" id="clientTransactionsPanel">
+          <div class="section-head compact">
+            <h3>Транзакции TMS</h3>
+            <div class="section-actions">
+              <input id="transactionFrom" type="date" />
+              <input id="transactionTo" type="date" />
+              <button type="button" class="ghost" id="refreshTransactions">Обновить</button>
+            </div>
+          </div>
+          <div id="transactionSummary" class="report-summary"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Дата</th>
+                  <th>Терминал</th>
+                  <th>Тип</th>
+                  <th>Способ</th>
+                  <th>Сумма</th>
+                  <th>Статус</th>
+                  <th>RRN / чек</th>
+                </tr>
+              </thead>
+              <tbody id="transactionsTable"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="client-tab-panel" id="clientReportsPanel">
+          <div class="section-head compact">
+            <h3>Отчетность</h3>
+            <div class="section-actions">
+              <input id="reportFrom" type="date" />
+              <input id="reportTo" type="date" />
+              <button type="button" id="buildReport">Сформировать</button>
+            </div>
+          </div>
+          <div id="reportResult"></div>
+        </div>
+      </section>
+
+      <section class="view" id="terminalsView">
+        <div class="section-head">
+          <h2>Терминалы</h2>
+          <select id="statusFilter">
+            <option value="all">Все статусы</option>
+            <option value="online">В сети</option>
+            <option value="offline_recent">&#1046;&#1077;&#1083;&#1090;&#1099;&#1081;: &#1085;&#1077; &#1074; &#1089;&#1077;&#1090;&#1080; &#1076;&#1086; 24&#1095;</option>
+            <option value="offline_long">&#1050;&#1088;&#1072;&#1089;&#1085;&#1099;&#1081;: &#1085;&#1077; &#1074; &#1089;&#1077;&#1090;&#1080;</option>
+            <option value="offline_stale">&#1057;&#1077;&#1088;&#1099;&#1081;: &#1085;&#1077; &#1074; &#1089;&#1077;&#1090;&#1080; &gt; 1 &#1084;&#1077;&#1089;.</option>
+          </select>
+        </div>
+        <div class="terminal-grid" id="terminalGrid"></div>
+      </section>
+    </main>
+
+    <dialog id="paymentDialog">
+      <form method="dialog" id="paymentForm" class="modal">
+        <div>
+          <h2>Принять оплату</h2>
+          <p id="paymentClient"></p>
+        </div>
+        <input type="hidden" id="paymentClientId" />
+        <label>
+          Сумма
+          <input id="paymentAmount" type="number" min="1" required />
+        </label>
+        <label>
+          Способ оплаты
+          <select id="paymentMethod">
+            <option value="cash">Наличные</option>
+            <option value="bank">Банк</option>
+            <option value="transfer">Перевод</option>
+            <option value="card">Карта</option>
+          </select>
+        </label>
+        <label>
+          Комментарий
+          <textarea id="paymentNote" rows="3" placeholder="Например: оплата за май"></textarea>
+        </label>
+        <div class="document-viewer-footer">
+          <button type="button" class="ghost" id="closeDialog">Отмена</button>
+          <button type="submit">Сохранить оплату</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="documentDialog">
+      <form method="dialog" id="documentForm" class="modal">
+        <div>
+          <h2>Документ терминала</h2>
+          <p id="documentTerminalText"></p>
+        </div>
+        <input type="hidden" id="documentClientId" />
+        <input type="hidden" id="documentTerminalId" />
+        <label>
+          Название документа
+          <input id="documentTitle" type="text" autocomplete="off" required />
+        </label>
+        <label>
+          Тип документа
+          <select id="documentType">
+            <option value="Договор">Договор</option>
+            <option value="Акт">Акт</option>
+            <option value="Счет">Счет</option>
+            <option value="Фото">Фото</option>
+            <option value="Другое">Другое</option>
+          </select>
+        </label>
+        <label>
+          Файл
+          <input id="documentFile" type="file" />
+        </label>
+        <label>
+          Комментарий
+          <textarea id="documentNote" rows="3" placeholder="Например: акт установки"></textarea>
+        </label>
+        <p class="form-message" id="documentMessage"></p>
+        <div class="document-viewer-footer">
+          <button type="button" class="ghost" id="closeDocumentDialog">Отмена</button>
+          <button type="submit">Добавить документ</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="documentViewerDialog" class="document-viewer-dialog">
+      <form method="dialog" class="document-viewer-modal">
+        <div class="document-viewer-topbar">
+          <div>
+          <h2>Документы терминала</h2>
+            <p id="documentViewerTerminal"></p>
+          </div>
+          <button type="button" class="viewer-close" id="closeDocumentViewer" aria-label="Close">&times;</button>
+        </div>
+        <div class="document-viewer-layout">
+          <div class="document-viewer-list" id="documentViewerList"></div>
+          <div class="document-preview" id="documentPreview"></div>
+        </div>
+        <div class="document-viewer-footer">
+          <button type="button" id="viewerAddDocument">&#1044;&#1086;&#1073;&#1072;&#1074;&#1080;&#1090;&#1100; &#1076;&#1086;&#1082;&#1091;&#1084;&#1077;&#1085;&#1090;</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="clientDialog">
+      <form method="dialog" id="clientForm" class="modal">
+        <div>
+          <h2>Добавить клиента</h2>
+          <p>Заполните данные клиента и привяжите его к TMS из Vendotek.</p>
+        </div>
+        <label>
+          ИНН
+          <input id="clientInn" type="text" inputmode="numeric" autocomplete="off" required />
+        </label>
+        <label>
+          Наименование
+          <input id="clientName" type="text" autocomplete="off" required />
+        </label>
+        <label>
+          Привязка к Vendotek / TMS
+          <select id="clientTms" required></select>
+        </label>
+        <p class="form-message" id="clientMessage"></p>
+        <div class="modal-actions">
+          <button type="button" class="ghost" id="closeClientDialog">Отмена</button>
+          <button type="submit">Сохранить клиента</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="qrDialog">
+      <form method="dialog" class="modal qr-modal">
+        <div>
+          <h2>Оплата по QR</h2>
+          <p id="qrClient"></p>
+        </div>
+        <div class="qr-holder" id="qrHolder"></div>
+        <p class="terminal-note" id="qrStatus"></p>
+        <div class="modal-actions">
+          <button type="button" class="ghost" id="closeQrDialog">Закрыть</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="payment-success hidden" id="paymentSuccess" aria-live="polite">
+      <div class="payment-fireworks" id="paymentFireworks"></div>
+      <div class="payment-success-card">
+        <span class="payment-success-mark">OK</span>
+        <h2>&#1057;&#1087;&#1072;&#1089;&#1080;&#1073;&#1086; &#1079;&#1072; &#1086;&#1087;&#1083;&#1072;&#1090;&#1091;</h2>
+        <p>&#1054;&#1087;&#1083;&#1072;&#1090;&#1072; &#1087;&#1088;&#1086;&#1096;&#1083;&#1072; &#1091;&#1089;&#1087;&#1077;&#1096;&#1085;&#1086;.</p>
+      </div>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

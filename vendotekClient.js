@@ -1,0 +1,306 @@
+class VendotekClient {
+  constructor(options = {}) {
+    this.host = (options.host || "https://my.vendotek.com").replace(/\/$/, "");
+    this.email = options.email || "";
+    this.password = options.password || "";
+    this.apiKey = options.apiKey || "";
+    this.rootOrg = options.rootOrg || "";
+    this.autoGenerateApiKey = Boolean(options.autoGenerateApiKey);
+    this.cookies = new Map();
+  }
+
+  async fetchClients() {
+    await this.ensureAuth();
+    const organizations = await this.fetchOrganizations();
+    const orgNames = this.resolveOrganizations(organizations);
+    const units = await this.fetchUnitsForOrganizations(orgNames);
+    return this.groupUnitsByClient(organizations, units);
+  }
+
+  async fetchOrganizations() {
+    await this.ensureAuth();
+    return this.apiGet("/api/v1/org");
+  }
+
+  async fetchClientByOrg(orgName) {
+    await this.ensureAuth();
+    const organizations = await this.fetchOrganizations();
+    const units = await this.fetchUnitsForOrganizations([orgName]);
+    return this.groupUnitsByClient(organizations, units)[0] || null;
+  }
+
+  async fetchVends(orgName, options = {}) {
+    await this.ensureAuth();
+    const minId = Number(options.minId || 0);
+    const restarted = options.restarted === false ? "false" : "true";
+    return this.apiGet(`/api/v1/org/${encodeURIComponent(orgName)}/vend/?min-id=${encodeURIComponent(minId)}&restarted=${restarted}`);
+  }
+
+  async ensureAuth() {
+    if (this.apiKey) return;
+    if (!this.email || !this.password) {
+      throw new Error("Не указан VENDOTEK_API_KEY или логин/пароль Vendotek");
+    }
+
+    await this.login();
+    const self = await this.tryRequest(() => this.sessionGetJson("/api/self"))
+      || await this.tryRequest(() => this.sessionGetJson("/api/user/self"));
+
+    if (self?.api_key) {
+      this.apiKey = self.api_key;
+      return;
+    }
+
+    if (!this.autoGenerateApiKey) {
+      return;
+    }
+
+    const generated = await this.sessionPostJson("/api/user/self/regenerate-api-key", {});
+    if (!generated?.api_key) {
+      throw new Error("Vendotek не вернул api_key после генерации");
+    }
+    this.apiKey = generated.api_key;
+  }
+
+  async login() {
+    return this.sessionPostJson("/sign-in", {
+      email: this.email,
+      password: this.password
+    });
+  }
+
+  async authenticate() {
+    const self = await this.login();
+    const env = await this.tryRequest(() => this.sessionGetJson("/api/env"));
+    return { self, env };
+  }
+
+  resolveOrganizations(organizations) {
+    if (this.rootOrg) return [this.rootOrg];
+    const names = organizations.map(org => org.name).filter(Boolean);
+    if (!names.length) {
+      throw new Error("Vendotek вернул пустой список организаций");
+    }
+    return names;
+  }
+
+  async fetchUnitsForOrganizations(orgNames) {
+    const byId = new Map();
+    const queue = [...orgNames];
+    const workerLimit = Math.max(1, Number(process.env.VENDOTEK_PARALLEL_REQUESTS || 12));
+    const workerCount = Math.min(workerLimit, queue.length);
+
+    async function runWorker(client) {
+      while (queue.length) {
+        const orgName = queue.shift();
+        const units = await client.tryRequest(() =>
+          client.apiGet(`/api/v1/org/${encodeURIComponent(orgName)}/unit`)
+        );
+
+        for (const unit of units || []) {
+          const key = String(unit.unit_id || unit.sn || unit.tid || cryptoSafeId(unit));
+          byId.set(key, {
+            ...unit,
+            organization: unit.owned_by || unit.organization || orgName
+          });
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker(this)));
+    return Array.from(byId.values());
+  }
+
+  groupUnitsByClient(organizations, units) {
+    const orgByName = new Map(organizations.map(org => [org.name, org]));
+    const grouped = new Map();
+
+    for (const unit of units) {
+      const orgName = unit.owned_by || unit.organization || "Vendotek";
+      const org = orgByName.get(orgName) || {};
+      if (!grouped.has(orgName)) {
+        const displayName = org.display_name || org.name || orgName;
+        grouped.set(orgName, {
+          id: orgName,
+          name: displayName,
+          orgCode: orgName,
+          legalName: org.description || "",
+          contact: "",
+          city: "",
+          distributor: org.distributor || "",
+          terminals: [],
+          payments: []
+        });
+      }
+
+      const client = grouped.get(orgName);
+      const terminal = normalizeTerminal(unit, orgName, client.name);
+      client.terminals.push(terminal);
+      if (!client.city && terminal.city) client.city = terminal.city;
+    }
+
+    return Array.from(grouped.values()).sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  }
+
+  async apiGet(path) {
+    const headers = this.apiKey
+      ? { Authorization: `Bearer ${this.apiKey}` }
+      : this.sessionHeaders();
+
+    return this.requestJson(path, {
+      headers
+    });
+  }
+
+  async sessionGetJson(path) {
+    return this.requestJson(path, {
+      headers: this.sessionHeaders()
+    });
+  }
+
+  async sessionPostJson(path, body) {
+    return this.requestJson(path, {
+      method: "POST",
+      headers: {
+        ...this.sessionHeaders(),
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(body)
+    });
+  }
+
+  async requestJson(path, options = {}) {
+    const url = new URL(path, this.host);
+    const response = await fetch(`${this.host}${path}`, {
+      redirect: "manual",
+      ...options,
+      headers: {
+        Accept: "application/json",
+        Origin: this.host,
+        Referer: `${this.host}/`,
+        "User-Agent": "Mozilla/5.0",
+        "X-Requested-With": "XMLHttpRequest",
+        ...(options.headers || {})
+      }
+    });
+
+    this.storeCookies(response.headers);
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (location) {
+        const redirectUrl = new URL(location, url);
+        return this.requestJson(`${redirectUrl.pathname}${redirectUrl.search}`, options);
+      }
+    }
+
+    const text = await response.text();
+    const payload = text ? parseJson(text) : {};
+    if (!response.ok) {
+      const message = payload?.message || payload?.error || text || response.statusText;
+      throw new Error(`Vendotek ${response.status}: ${message}`);
+    }
+    return payload;
+  }
+
+  async tryRequest(factory) {
+    try {
+      return await factory();
+    } catch {
+      return null;
+    }
+  }
+
+  sessionHeaders() {
+    const cookie = Array.from(this.cookies.entries())
+      .map(([key, value]) => `${key}=${value}`)
+      .join("; ");
+    return cookie ? { Cookie: cookie } : {};
+  }
+
+  storeCookies(headers) {
+    const setCookie = headers.getSetCookie ? headers.getSetCookie() : splitSetCookie(headers.get("set-cookie"));
+    for (const cookie of setCookie) {
+      const [pair] = cookie.split(";");
+      const delimiter = pair.indexOf("=");
+      if (delimiter > 0) {
+        this.cookies.set(pair.slice(0, delimiter), pair.slice(delimiter + 1));
+      }
+    }
+  }
+}
+
+function normalizeTerminal(unit, orgName, clientName) {
+  const status = normalizeStatus(unit);
+  return {
+    id: String(unit.unit_id || unit.sn || unit.tid || cryptoSafeId(unit)),
+    unitId: unit.unit_id || null,
+    serialNumber: unit.sn || "",
+    tid: unit.tid || "",
+    address: unit.address || unit.location_name || unit.zip || "Адрес не указан",
+    city: unit.city || "",
+    status,
+    rawStatus: status,
+    lastSeen: normalizeLastSeen(unit.last_seen_at),
+    clientOrg: orgName,
+    clientDisplayName: clientName
+  };
+}
+
+function normalizeStatus(unit) {
+  const statuses = flattenModules(unit.modules || [])
+    .map(module => String(module.status || "").toLowerCase())
+    .filter(Boolean);
+  if (statuses.some(status => ["fatal", "error", "warning"].includes(status))) return "offline_long";
+
+  const offlineMs = getOfflineMs(unit.last_seen_at);
+  const dayMs = 24 * 60 * 60 * 1000;
+  const monthMs = 30 * dayMs;
+  if (offlineMs <= getOnlineGraceMs()) return "online";
+  if (offlineMs >= monthMs) return "offline_stale";
+  if (offlineMs > dayMs) return "offline_long";
+  return "offline_recent";
+}
+
+function getOnlineGraceMs() {
+  if (process.env.VENDOTEK_ONLINE_GRACE_MINUTES) {
+    return Number(process.env.VENDOTEK_ONLINE_GRACE_MINUTES) * 60 * 1000;
+  }
+  return Number(process.env.VENDOTEK_ONLINE_GRACE_HOURS || 2) * 60 * 60 * 1000;
+}
+
+function getOfflineMs(lastSeenAt) {
+  if (lastSeenAt === -1) return 0;
+  const value = Number(lastSeenAt || 0);
+  if (!Number.isFinite(value) || value <= 0) return Infinity;
+  return Date.now() - value * 1000;
+}
+
+function normalizeLastSeen(value) {
+  if (value === -1) return new Date().toISOString();
+  if (Number.isFinite(value)) return new Date(value * 1000).toISOString();
+  return new Date().toISOString();
+}
+
+function flattenModules(modules) {
+  return modules.flatMap(module => [module, ...flattenModules(module.modules || [])]);
+}
+
+function parseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+function splitSetCookie(value) {
+  if (!value) return [];
+  return value.split(/,(?=\s*[^;=]+=[^;]+)/);
+}
+
+function cryptoSafeId(value) {
+  return Buffer.from(JSON.stringify(value)).toString("base64url").slice(0, 16);
+}
+
+module.exports = { VendotekClient };

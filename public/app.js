@@ -1,0 +1,1459 @@
+let dashboard = null;
+let terminals = [];
+let currentUser = null;
+let qrStatusTimer = null;
+let terminalStatusTimer = null;
+let terminalStatusRefreshInFlight = false;
+let clientTerminalsRefreshInFlight = false;
+let clientTransactionsRefreshInFlight = false;
+let activeClientId = null;
+let activeViewerClientId = null;
+let activeViewerTerminalId = null;
+const TERMINAL_STATUS_REFRESH_MS = 10000;
+const CLIENT_TERMINAL_VISIBLE_DAYS = 14;
+
+const statusLabels = {
+  online: "\u0412 \u0441\u0435\u0442\u0438",
+  error: "\u041d\u0435 \u0432 \u0441\u0435\u0442\u0438",
+  offline_recent: "\u041d\u0435 \u0432 \u0441\u0435\u0442\u0438 \u0434\u043e 24\u0447",
+  offline_long: "\u041d\u0435 \u0432 \u0441\u0435\u0442\u0438",
+  offline_stale: "\u041d\u0435 \u0432 \u0441\u0435\u0442\u0438 > 1 \u043c\u0435\u0441.",
+  offline: "\u041e\u0444\u043b\u0430\u0439\u043d",
+  maintenance: "\u041e\u0431\u0441\u043b\u0443\u0436\u0438\u0432\u0430\u043d\u0438\u0435"
+};
+
+const statusClasses = {
+  online: "ok",
+  error: "danger",
+  offline_recent: "warning",
+  offline_long: "danger",
+  offline_stale: "muted",
+  offline: "danger",
+  maintenance: "warning"
+};
+
+const modeLabels = {
+  rental: "Аренда",
+  service: "Обслуживание"
+};
+
+const formatMoney = value => `${Number(value || 0).toLocaleString("ru-RU")} сом`;
+const formatDate = value => new Date(value).toLocaleString("ru-RU", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit"
+});
+
+const formatDateOnly = date => {
+  const value = new Date(date);
+  value.setMinutes(value.getMinutes() - value.getTimezoneOffset());
+  return value.toISOString().slice(0, 10);
+};
+
+const transactionStatusLabels = {
+  approved: "Одобрено",
+  pending: "В обработке",
+  declined: "Отклонено",
+  cancelled: "Отмена"
+};
+
+const transactionStatusClasses = {
+  approved: "ok",
+  pending: "warning",
+  declined: "danger",
+  cancelled: "muted"
+};
+
+async function requestJson(url, options = {}) {
+  const response = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...options
+  });
+  const payload = await response.json();
+  if (!response.ok) {
+    if (response.status === 401) {
+      dashboard = null;
+      terminals = [];
+      currentUser = null;
+      showLogin();
+    }
+    throw new Error(payload.message || "Ошибка запроса");
+  }
+  return payload;
+}
+
+async function init() {
+  try {
+    const payload = await requestJson("/api/auth/me");
+    if (!payload.user) {
+      showLogin();
+      return;
+    }
+    currentUser = payload.user;
+    showApp();
+    await loadData(false, true);
+    queueBackgroundRefresh();
+  } catch {
+    showLogin();
+  }
+}
+
+function showLogin() {
+  stopTerminalStatusPolling();
+  document.querySelector("#loginScreen").classList.remove("hidden");
+  document.querySelectorAll(".app-only").forEach(item => item.classList.add("hidden"));
+}
+
+function showApp() {
+  document.querySelector("#loginScreen").classList.add("hidden");
+  document.querySelectorAll(".app-only").forEach(item => item.classList.remove("hidden"));
+  startTerminalStatusPolling();
+}
+
+async function login(event) {
+  event.preventDefault();
+  const message = document.querySelector("#loginMessage");
+  message.textContent = "Проверяем доступ...";
+  message.classList.remove("error");
+
+  try {
+    const payload = await requestJson("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({
+        email: document.querySelector("#loginEmail").value,
+        password: document.querySelector("#loginPassword").value
+      })
+    });
+    currentUser = payload.user;
+    showApp();
+    await loadData(false, true);
+    queueBackgroundRefresh();
+  } catch (error) {
+    message.textContent = error.message;
+    message.classList.add("error");
+  }
+}
+
+async function logout() {
+  await requestJson("/api/auth/logout", { method: "POST" });
+  stopTerminalStatusPolling();
+  dashboard = null;
+  terminals = [];
+  currentUser = null;
+  showLogin();
+}
+
+async function loadData(force = false, fast = false) {
+  const params = new URLSearchParams();
+  if (force) params.set("refresh", "1");
+  if (fast || currentUser?.role === "client") params.set("fast", "1");
+  const query = params.toString();
+  dashboard = await requestJson(query ? `/api/dashboard?${query}` : "/api/dashboard");
+  currentUser = dashboard.user || currentUser;
+  terminals = dashboard.terminals || dashboard.clients.flatMap(client =>
+    client.terminals.map(terminal => ({ ...terminal, clientId: client.id, clientName: client.name }))
+  );
+  renderDashboard();
+  renderClients();
+  renderTerminals();
+  showClientStartView();
+}
+
+function queueBackgroundRefresh() {
+  window.setTimeout(() => {
+    if (currentUser?.role !== "client") {
+      refreshTerminalStatuses();
+    }
+    refreshActiveClientTerminals();
+  }, 0);
+}
+
+function showClientStartView() {
+  if (currentUser?.role !== "client") return;
+  if (dashboard.clients.length === 1 && activeClientId !== dashboard.clients[0].id) {
+    openClientDetail(dashboard.clients[0].id);
+    return;
+  }
+  if (!dashboard.clients.length) {
+    showView("clientsView");
+  }
+}
+
+async function refreshTerminalStatuses() {
+  if (!currentUser || !dashboard || terminalStatusRefreshInFlight) return;
+  if (currentUser.role === "client") return;
+  terminalStatusRefreshInFlight = true;
+  try {
+    const payload = await requestJson("/api/terminal-stats");
+    if (payload.terminalStats) {
+      dashboard.terminalStats = payload.terminalStats;
+    }
+    if (payload.sync) {
+      dashboard.sync = payload.sync;
+    }
+    renderDashboard();
+    renderTerminals();
+  } catch (error) {
+    if (dashboard?.sync) {
+      dashboard.sync = { ok: false, message: error.message };
+      renderDashboard();
+    }
+  } finally {
+    terminalStatusRefreshInFlight = false;
+  }
+}
+
+function startTerminalStatusPolling() {
+  if (terminalStatusTimer) return;
+  terminalStatusTimer = setInterval(() => {
+    refreshTerminalStatuses();
+    refreshActiveClientTerminals();
+    refreshActiveClientTransactions();
+  }, TERMINAL_STATUS_REFRESH_MS);
+}
+
+function stopTerminalStatusPolling() {
+  if (terminalStatusTimer) {
+    clearInterval(terminalStatusTimer);
+    terminalStatusTimer = null;
+  }
+  terminalStatusRefreshInFlight = false;
+  clientTerminalsRefreshInFlight = false;
+  clientTransactionsRefreshInFlight = false;
+}
+
+function renderDashboard() {
+  const terminalStats = getTerminalStats();
+  document.body.classList.toggle("client-role", currentUser?.role === "client");
+  document.querySelector("#addClientButton").classList.toggle("hidden", currentUser?.role !== "admin");
+  document.querySelector("#servicePrice").textContent = `аренда ${formatMoney(dashboard.rates.rental.price)}, обслуживание ${formatMoney(dashboard.rates.service.price)}`;
+  document.querySelector("#period").textContent = dashboard.period;
+  document.querySelector("#syncStatus").textContent = dashboard.sync?.message || "";
+  document.querySelector("#syncStatus").classList.toggle("sync-status--error", dashboard.sync && !dashboard.sync.ok);
+  document.querySelector("#syncStatus").classList.toggle("hidden", currentUser?.role === "client");
+  const localClient = currentUser?.role === "client" ? dashboard.clients[0] : null;
+  document.querySelector("#userPill").textContent = currentUser?.role === "admin"
+    ? `Админ: ${currentUser.email}`
+    : `Клиент: ${currentUser.organization?.displayName || currentUser.email}`;
+
+  const items = [
+    ["Не оплачено", formatMoney(dashboard.stats.unpaidAmount)]
+  ];
+
+  document.querySelector("#metrics").innerHTML = `
+    <article class="metric metric-chart">
+      ${renderTerminalDonut(terminalStats)}
+      <div class="terminal-chart-info">
+        <span>Статусы терминалов</span>
+        <strong>${terminalStats.online} / ${terminalStats.total}</strong>
+        <div class="terminal-legend">
+          ${terminalStats.segments.map(segment => `
+            <span><i style="background: ${segment.color}"></i>${segment.shortLabel}: ${segment.value} (${segment.percent}%)</span>
+          `).join("")}
+        </div>
+      </div>
+    </article>
+    ${items.map(([label, value, className = ""]) => `
+    <article class="metric ${className}">
+      <span>${label}</span>
+      <strong>${value}</strong>
+    </article>
+  `).join("")}
+  `;
+}
+
+function getTerminalStats() {
+  const source = dashboard.terminalStats || {};
+  const total = Number(source.total || 0);
+  const online = Number(source.online || 0);
+  const offlineRecent = Number(source.offlineRecent || 0);
+  const offlineLong = Number(source.offlineLong || 0) + Number(source.error || 0);
+  const offlineStale = Number(source.offlineStale || 0);
+  const onlinePercent = total ? Math.round((online / total) * 100) : 0;
+  const segments = [
+    { shortLabel: "\u0412 \u0441\u0435\u0442\u0438", value: online, color: "#16a34a" },
+    { shortLabel: "\u0414\u043e 24\u0447", value: offlineRecent, color: "#f59e0b" },
+    { shortLabel: "\u041d\u0435 \u0432 \u0441\u0435\u0442\u0438", value: offlineLong, color: "#dc2626" },
+    { shortLabel: "> 1 \u043c\u0435\u0441.", value: offlineStale, color: "#94a3b8" }
+  ].map(segment => ({
+    ...segment,
+    percent: total ? Math.round((segment.value / total) * 100) : 0
+  }));
+
+  return {
+    total,
+    online,
+    error: 0,
+    offlineRecent,
+    offlineLong,
+    offlineStale,
+    onlinePercent,
+    segments
+  };
+}
+
+function renderTerminalDonut(stats) {
+  let offset = 0;
+  const segments = stats.segments
+    .filter(segment => segment.value > 0)
+    .map(segment => {
+      const dash = stats.total ? (segment.value / stats.total) * 100 : 0;
+      const circle = `
+        <circle
+          class="terminal-ring-segment"
+          cx="100"
+          cy="100"
+          r="76"
+          pathLength="100"
+          fill="none"
+          stroke="${segment.color}"
+          stroke-width="24"
+          stroke-dasharray="${dash.toFixed(3)} ${Math.max(0, 100 - dash).toFixed(3)}"
+          stroke-dashoffset="${(-offset).toFixed(3)}"
+          transform="rotate(-90 100 100)"
+          data-tooltip-label="${escapeAttr(segment.shortLabel)}"
+          data-tooltip-value="${escapeAttr(segment.value)}"
+          data-tooltip-percent="${escapeAttr(segment.percent)}"
+          data-tooltip-color="${escapeAttr(segment.color)}"
+        ></circle>
+      `;
+      offset += dash;
+      return circle;
+    }).join("");
+
+  return `
+    <div class="terminal-ring">
+      <svg viewBox="0 0 200 200" role="img" aria-label="Статусы терминалов">
+        <circle cx="100" cy="100" r="76" fill="none" stroke="#e5edf4" stroke-width="24"></circle>
+        ${segments}
+      </svg>
+      <span>${stats.onlinePercent}%</span>
+    </div>
+  `;
+}
+
+function showChartTooltip(event, segment) {
+  let tooltip = document.querySelector("#chartTooltip");
+  if (!tooltip) {
+    tooltip = document.createElement("div");
+    tooltip.id = "chartTooltip";
+    tooltip.className = "chart-tooltip";
+    document.body.appendChild(tooltip);
+  }
+
+  tooltip.innerHTML = `
+    <span class="chart-tooltip-dot" style="background: ${escapeAttr(segment.color)}"></span>
+    <span>${escapeHtml(segment.label)}</span>
+    <strong>${escapeHtml(segment.percent)}%</strong>
+    <small>${escapeHtml(segment.value)} терминал(ов)</small>
+  `;
+  tooltip.classList.add("visible");
+  moveChartTooltip(event);
+}
+
+function moveChartTooltip(event) {
+  const tooltip = document.querySelector("#chartTooltip");
+  if (!tooltip) return;
+
+  const padding = 14;
+  const rect = tooltip.getBoundingClientRect();
+  let left = event.clientX + 16;
+  let top = event.clientY - rect.height - 14;
+
+  if (left + rect.width + padding > window.innerWidth) {
+    left = event.clientX - rect.width - 16;
+  }
+  if (top < padding) {
+    top = event.clientY + 16;
+  }
+
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = `${top}px`;
+}
+
+function hideChartTooltip() {
+  document.querySelector("#chartTooltip")?.classList.remove("visible");
+}
+
+function renderClients() {
+  const query = document.querySelector("#clientSearch").value.trim().toLowerCase();
+  const clients = dashboard.clients.filter(client => {
+    const haystack = `${client.name} ${client.inn || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
+    return haystack.includes(query);
+  });
+
+  if (!clients.length) {
+    document.querySelector("#clientsTable").innerHTML = `
+      <tr>
+        <td colspan="7">
+          <div class="empty-state">${currentUser?.role === "client"
+            ? "Для вашего Vendotek-логина еще не создана карточка в нашей системе. Администратор должен добавить клиента и привязать его к TMS."
+            : "Клиенты не найдены"}</div>
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  document.querySelector("#clientsTable").innerHTML = clients.map(client => {
+    const statusClass = client.isPaid ? "ok" : "danger";
+    const statusText = client.isPaid ? "Оплачено" : `Долг ${formatMoney(client.balance)}`;
+    const meta = [
+      client.inn ? `ИНН ${client.inn}` : "",
+      client.tms ? `TMS ${client.tms}` : client.orgCode,
+      client.legalName,
+      client.city,
+      client.contact
+    ].filter(Boolean).join(" · ");
+    const action = renderActions(client);
+
+    return `
+      <tr class="clickable-row" data-client-row="${escapeAttr(client.id)}">
+        <td>
+          <span class="client-name">${escapeHtml(client.name)}</span>
+          <span class="client-meta">${escapeHtml(meta || "Vendotek")}</span>
+        </td>
+        <td>${client.terminalCount}</td>
+        <td>${renderModeCell(client)}</td>
+        <td>${formatMoney(client.requiredAmount)}</td>
+        <td>${formatMoney(client.paidAmount)}</td>
+        <td><span class="badge ${statusClass}">${statusText}</span></td>
+        <td>${action}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
+function showView(viewId) {
+  document.querySelectorAll(".view").forEach(item => item.classList.remove("active"));
+  document.querySelector(`#${viewId}`).classList.add("active");
+}
+
+function setDefaultTransactionDates() {
+  const now = new Date();
+  const from = new Date(now);
+  from.setDate(from.getDate() - 7);
+  for (const [fromId, toId] of [["#transactionFrom", "#transactionTo"], ["#reportFrom", "#reportTo"]]) {
+    const fromInput = document.querySelector(fromId);
+    const toInput = document.querySelector(toId);
+    if (fromInput && !fromInput.value) fromInput.value = formatDateOnly(from);
+    if (toInput && !toInput.value) toInput.value = formatDateOnly(now);
+  }
+}
+
+function showClientTab(tabName) {
+  document.querySelectorAll("[data-client-tab]").forEach(button => {
+    button.classList.toggle("active", button.dataset.clientTab === tabName);
+  });
+  document.querySelector("#clientTerminalsPanel").classList.toggle("active", tabName === "terminals");
+  document.querySelector("#clientTransactionsPanel").classList.toggle("active", tabName === "transactions");
+  document.querySelector("#clientReportsPanel").classList.toggle("active", tabName === "reports");
+
+  if (tabName === "transactions") {
+    loadClientTransactions(false);
+  }
+  if (tabName === "reports") {
+    buildClientReport(false);
+  }
+}
+
+function getVisibleClientTerminals(client) {
+  return (client.terminals || []).filter(isVisibleClientTerminal);
+}
+
+function isVisibleClientTerminal(terminal) {
+  if (terminal.status === "online") return true;
+  const lastSeenAt = Date.parse(terminal.lastSeen || "");
+  if (!Number.isFinite(lastSeenAt)) return false;
+  return Date.now() - lastSeenAt <= CLIENT_TERMINAL_VISIBLE_DAYS * 24 * 60 * 60 * 1000;
+}
+
+function renderClientProfile(client) {
+  const profile = document.querySelector("#clientProfileCard");
+  if (!profile) return;
+
+  const statusClass = client.isPaid ? "ok" : "danger";
+  const statusText = client.isPaid ? "Оплачено" : `Долг ${formatMoney(client.balance)}`;
+  const vendotekName = client.vendotekName || client.tms || client.orgCode || "Не привязан";
+  profile.innerHTML = `
+    <div class="client-profile-main">
+      <span class="client-profile-label">Карточка клиента</span>
+      <h3>${escapeHtml(client.name)}</h3>
+      <div class="client-profile-meta">
+        <span>ИНН: <strong>${escapeHtml(client.inn || "не указан")}</strong></span>
+        <span>TMS: <strong>${escapeHtml(client.tms || client.orgCode || "не указан")}</strong></span>
+        <span>ЛК TMS: <strong>${escapeHtml(vendotekName)}</strong></span>
+      </div>
+    </div>
+    <div class="client-profile-stats">
+      <div>
+        <span>Терминалов</span>
+        <strong>${Number(client.terminalCount || 0)}</strong>
+      </div>
+      <div>
+        <span>К оплате</span>
+        <strong>${formatMoney(client.requiredAmount)}</strong>
+      </div>
+      <div>
+        <span>Оплачено</span>
+        <strong>${formatMoney(client.paidAmount)}</strong>
+      </div>
+      <div>
+        <span>Статус</span>
+        <strong class="badge ${statusClass}">${statusText}</strong>
+      </div>
+    </div>
+  `;
+}
+
+async function openClientDetail(clientId) {
+  const client = dashboard.clients.find(item => item.id === clientId);
+  if (!client) return;
+
+  activeClientId = clientId;
+  setDefaultTransactionDates();
+  showClientTab("terminals");
+  document.querySelector("#clientDetailTitle").textContent = client.name;
+  document.querySelector("#clientDetailMeta").textContent = [
+    client.inn ? `ИНН ${client.inn}` : "",
+    client.tms ? `TMS ${client.tms}` : client.orgCode,
+    client.vendotekName ? `ЛК TMS: ${client.vendotekName}` : "",
+    `${client.terminalCount} терминал(ов)`
+  ].filter(Boolean).join(" · ");
+
+  document.querySelector("#clientTerminalList").innerHTML = `<div class="loader">Загружаем терминалы из Vendotek...</div>`;
+  renderClientProfile(client);
+  showView("clientDetailView");
+
+  try {
+    const payload = await requestJson(`/api/clients/${encodeURIComponent(clientId)}/terminals`);
+    const loadedClient = payload.client;
+    const index = dashboard.clients.findIndex(item => item.id === clientId);
+    if (index !== -1) {
+      dashboard.clients[index] = loadedClient;
+    }
+    terminals = dashboard.clients.flatMap(item =>
+      (item.terminals || []).map(terminal => ({ ...terminal, clientId: item.id, clientName: item.name }))
+    );
+    document.querySelector("#clientDetailMeta").textContent = [
+      loadedClient.inn ? `ИНН ${loadedClient.inn}` : "",
+      loadedClient.tms ? `TMS ${loadedClient.tms}` : loadedClient.orgCode,
+      loadedClient.vendotekName ? `ЛК TMS: ${loadedClient.vendotekName}` : "",
+      `${loadedClient.terminalCount} терминал(ов)`
+    ].filter(Boolean).join(" · ");
+    renderClientProfile(loadedClient);
+    const visibleTerminals = getVisibleClientTerminals(loadedClient);
+    document.querySelector("#clientTerminalList").innerHTML = visibleTerminals.length
+      ? visibleTerminals.map(terminal => renderClientTerminal(loadedClient, terminal)).join("")
+      : `<div class="empty-state">\u041d\u0435\u0442 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u0432 \u0432 \u0441\u0435\u0442\u0438 \u0438\u043b\u0438 \u0441 \u0430\u043a\u0442\u0438\u0432\u043d\u043e\u0441\u0442\u044c\u044e \u0434\u043e 14 \u0434\u043d\u0435\u0439</div>`;
+    renderClientProfile(loadedClient);
+    recalculateStats();
+    renderDashboard();
+    renderClients();
+  } catch (error) {
+    document.querySelector("#clientTerminalList").innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+async function refreshActiveClientTerminals() {
+  if (!activeClientId || clientTerminalsRefreshInFlight) return;
+  if (document.querySelector("#clientDetailView")?.classList.contains("active") !== true) return;
+
+  clientTerminalsRefreshInFlight = true;
+  try {
+    const payload = await requestJson(`/api/clients/${encodeURIComponent(activeClientId)}/terminals`);
+    const loadedClient = payload.client;
+    const index = dashboard.clients.findIndex(item => item.id === activeClientId);
+    if (index !== -1) {
+      dashboard.clients[index] = loadedClient;
+    }
+    terminals = dashboard.clients.flatMap(item =>
+      (item.terminals || []).map(terminal => ({ ...terminal, clientId: item.id, clientName: item.name }))
+    );
+    document.querySelector("#clientDetailMeta").textContent = [
+      loadedClient.inn ? `ИНН ${loadedClient.inn}` : "",
+      loadedClient.tms ? `TMS ${loadedClient.tms}` : loadedClient.orgCode,
+      loadedClient.vendotekName ? `ЛК TMS: ${loadedClient.vendotekName}` : "",
+      `${loadedClient.terminalCount} терминал(ов)`
+    ].filter(Boolean).join(" · ");
+    const visibleTerminals = getVisibleClientTerminals(loadedClient);
+    document.querySelector("#clientTerminalList").innerHTML = visibleTerminals.length
+      ? visibleTerminals.map(terminal => renderClientTerminal(loadedClient, terminal)).join("")
+      : `<div class="empty-state">\u041d\u0435\u0442 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u0432 \u0432 \u0441\u0435\u0442\u0438 \u0438\u043b\u0438 \u0441 \u0430\u043a\u0442\u0438\u0432\u043d\u043e\u0441\u0442\u044c\u044e \u0434\u043e 14 \u0434\u043d\u0435\u0439</div>`;
+    recalculateStats();
+    renderDashboard();
+    renderClients();
+  } catch {
+    // Автообновление не должно перекрывать карточку ошибкой, если Vendotek кратко не ответил.
+  } finally {
+    clientTerminalsRefreshInFlight = false;
+  }
+}
+
+function renderClientTerminal(client, terminal) {
+  const documents = terminal.documents || [];
+  const serial = terminal.serialNumber || "не указан";
+  const tid = terminal.tid || "";
+  return `
+    <article class="terminal-row" data-terminal-doc="${escapeAttr(terminal.id)}" data-client-id="${escapeAttr(client.id)}">
+      <div>
+        <div class="terminal-row-head">
+          <strong>Терминал ${escapeHtml(terminal.unitId || terminal.id)}</strong>
+          <span class="badge ${statusClasses[terminal.status]}">${statusLabels[terminal.status] || terminal.status}</span>
+        </div>
+        <div class="terminal-fields">
+          <span>Серийный номер: <strong>${escapeHtml(serial)}</strong></span>
+          ${tid ? `<span>TID: <strong>${escapeHtml(tid)}</strong></span>` : ""}
+          <span>ЛК TMS: <strong>${escapeHtml(client.vendotekName || client.tms || client.orgCode || "")}</strong></span>
+        </div>
+        <p>${escapeHtml([terminal.city, terminal.address].filter(Boolean).join(", "))}</p>
+        <span class="client-meta">Последняя активность: ${formatDate(terminal.lastSeen)}</span>
+        ${renderTerminalModeCell(client, terminal)}
+      </div>
+      <div class="documents-block">
+        <span class="documents-count">${documents.length} документ(ов)</span>
+        ${documents.length ? `
+          <div class="document-list">
+            ${documents.map(document => renderDocumentLink(document)).join("")}
+          </div>
+        ` : `<span class="client-meta">Документы не добавлены</span>`}
+        <div class="document-actions">
+          <button type="button" class="ghost" data-view-docs="${escapeAttr(terminal.id)}" data-client-id="${escapeAttr(client.id)}">Просмотр документов</button>
+          <button type="button" data-add-doc="${escapeAttr(terminal.id)}" data-client-id="${escapeAttr(client.id)}">Добавить документ</button>
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function renderDocumentLink(document) {
+  const label = [document.type, document.title].filter(Boolean).join(": ");
+  return `<button type="button" class="document-link" data-doc-id="${escapeAttr(document.id)}">${escapeHtml(label)}</button>`;
+}
+
+async function loadClientTransactions(force = false, silent = false) {
+  if (!activeClientId || clientTransactionsRefreshInFlight) return;
+  clientTransactionsRefreshInFlight = true;
+  setDefaultTransactionDates();
+  const from = document.querySelector("#transactionFrom").value;
+  const to = document.querySelector("#transactionTo").value;
+  if (!silent) {
+    document.querySelector("#transactionsTable").innerHTML = `<tr><td colspan="7"><div class="loader">Загружаем транзакции из TMS...</div></td></tr>`;
+  }
+
+  try {
+    const payload = await requestJson(`/api/clients/${encodeURIComponent(activeClientId)}/transactions?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${force ? "&refresh=1&full=1" : ""}`);
+    renderTransactionSummary(payload.report, payload.sync);
+    renderTransactions(payload.transactions || []);
+  } catch (error) {
+    if (!silent) {
+      document.querySelector("#transactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state error">${escapeHtml(error.message)}</div></td></tr>`;
+    }
+  } finally {
+    clientTransactionsRefreshInFlight = false;
+  }
+}
+
+function refreshActiveClientTransactions() {
+  if (!activeClientId) return;
+  if (document.querySelector("#clientTransactionsPanel")?.classList.contains("active") !== true) return;
+  loadClientTransactions(false, true);
+}
+
+function renderTransactionSummary(report, sync) {
+  const totals = report?.totals || {};
+  document.querySelector("#transactionSummary").innerHTML = `
+    <article>
+      <span>Операций</span>
+      <strong>${Number(totals.count || 0)}</strong>
+    </article>
+    <article>
+      <span>Сумма</span>
+      <strong>${formatMoney(totals.amount || 0)}</strong>
+    </article>
+    <article>
+      <span>Наличными</span>
+      <strong>${formatMoney(totals.cash || 0)}</strong>
+    </article>
+    <article>
+      <span>Безналично</span>
+      <strong>${formatMoney(totals.cashless || 0)}</strong>
+    </article>
+    <article>
+      <span>Обновлено</span>
+      <strong>${sync?.lastSyncAt ? formatDate(sync.lastSyncAt) : "-"}</strong>
+    </article>
+  `;
+}
+
+function renderTransactions(transactions) {
+  if (!transactions.length) {
+    document.querySelector("#transactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state">За выбранный период транзакций нет</div></td></tr>`;
+    return;
+  }
+
+  document.querySelector("#transactionsTable").innerHTML = transactions.map(transaction => {
+    const statusClass = transactionStatusClasses[transaction.status] || "muted";
+    const statusText = transactionStatusLabels[transaction.status] || transaction.status;
+    const method = transaction.method === "cashless" ? "Безналично" : "Наличные";
+    const receipt = [transaction.rrn, transaction.invoice, transaction.authId].filter(Boolean).join(" / ");
+    return `
+      <tr>
+        <td>${formatDate(transaction.occurredAt)}</td>
+        <td>
+          <span class="client-name">${escapeHtml(transaction.terminalName || transaction.unitId)}</span>
+          <span class="client-meta">${escapeHtml([transaction.serialNumber, transaction.terminalId].filter(Boolean).join(" · "))}</span>
+        </td>
+        <td>${escapeHtml(transaction.type || "SALE")}</td>
+        <td>${method}</td>
+        <td>${formatMoney(transaction.amount)}</td>
+        <td><span class="badge ${statusClass}">${escapeHtml(statusText)}</span></td>
+        <td>${escapeHtml(receipt || "-")}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
+async function buildClientReport(force = false) {
+  if (!activeClientId) return;
+  setDefaultTransactionDates();
+  const from = document.querySelector("#reportFrom").value;
+  const to = document.querySelector("#reportTo").value;
+  document.querySelector("#reportResult").innerHTML = `<div class="loader">Формируем отчет...</div>`;
+
+  try {
+    const payload = await requestJson(`/api/clients/${encodeURIComponent(activeClientId)}/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${force ? "&refresh=1&full=1" : ""}`);
+    renderReport(payload.report, payload.transactions || []);
+  } catch (error) {
+    document.querySelector("#reportResult").innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function renderReport(report, transactions) {
+  const totals = report?.totals || {};
+  const rows = report?.byTerminal || [];
+  document.querySelector("#reportResult").innerHTML = `
+    <div class="report-summary report-summary-large">
+      <article><span>Период</span><strong>${escapeHtml(report?.period?.from || "")} - ${escapeHtml(report?.period?.to || "")}</strong></article>
+      <article><span>Транзакций</span><strong>${Number(totals.count || 0)}</strong></article>
+      <article><span>Успешных</span><strong>${Number(totals.approved || 0)}</strong></article>
+      <article><span>Отмен</span><strong>${Number(totals.cancelled || 0)}</strong></article>
+      <article><span>Итого</span><strong>${formatMoney(totals.amount || 0)}</strong></article>
+      <article><span>Безналично</span><strong>${formatMoney(totals.cashless || 0)}</strong></article>
+      <article><span>Наличные</span><strong>${formatMoney(totals.cash || 0)}</strong></article>
+    </div>
+    <div class="table-wrap report-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Терминал</th>
+            <th>Серийный номер</th>
+            <th>Операций</th>
+            <th>Сумма</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.length ? rows.map(row => `
+            <tr>
+              <td>${escapeHtml(row.terminalName || row.unitId)}</td>
+              <td>${escapeHtml(row.serialNumber || "-")}</td>
+              <td>${Number(row.count || 0)}</td>
+              <td>${formatMoney(row.amount || 0)}</td>
+            </tr>
+          `).join("") : `<tr><td colspan="4"><div class="empty-state">Нет данных за выбранный период</div></td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderTerminalModeCell(client, terminal) {
+  const mode = terminal.billingMode || "rental";
+  if (currentUser?.role !== "admin") {
+    return `
+      <div class="terminal-billing">
+        <span class="badge ok">${escapeHtml(modeLabels[mode] || mode)}</span>
+        <span class="client-meta">${formatMoney(terminal.rate)} / месяц</span>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="terminal-billing">
+      <span class="client-meta">Тариф терминала: ${formatMoney(terminal.rate)} / месяц</span>
+      <div class="mode-toggle terminal-mode-toggle" role="group" aria-label="Тариф терминала">
+        <button
+          type="button"
+          class="${mode === "rental" ? "active" : ""}"
+          data-terminal-mode-client="${escapeAttr(client.id)}"
+          data-terminal-id="${escapeAttr(terminal.id)}"
+          data-mode="rental"
+        >Аренда</button>
+        <button
+          type="button"
+          class="${mode === "service" ? "active" : ""}"
+          data-terminal-mode-client="${escapeAttr(client.id)}"
+          data-terminal-id="${escapeAttr(terminal.id)}"
+          data-mode="service"
+        >Обслуживание</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderActions(client) {
+  const qrButton = client.balance > 0
+    ? `<button data-qr="${escapeAttr(client.id)}">\u041e\u043f\u043b\u0430\u0442\u0438\u0442\u044c QR</button>`
+    : "";
+  const manualButton = currentUser?.role === "admin"
+    ? `<button class="ghost" data-pay="${escapeAttr(client.id)}">\u041f\u0440\u0438\u043d\u044f\u0442\u044c \u043e\u043f\u043b\u0430\u0442\u0443</button>`
+    : "";
+  const deleteButton = currentUser?.role === "admin"
+    ? `<button class="ghost danger-button" data-delete-client="${escapeAttr(client.id)}" data-client-name="${escapeAttr(client.name)}">\u0423\u0434\u0430\u043b\u0438\u0442\u044c</button>`
+    : "";
+  return `<div class="action-stack">${qrButton}${manualButton}${deleteButton}</div>`;
+}
+
+function renderModeCell(client) {
+  const summary = [
+    client.rentalTerminals ? `\u0410\u0440\u0435\u043d\u0434\u0430: ${client.rentalTerminals}` : "",
+    client.serviceTerminals ? `\u041e\u0431\u0441\u043b\u0443\u0436\u0438\u0432\u0430\u043d\u0438\u0435: ${client.serviceTerminals}` : ""
+  ].filter(Boolean).join(" · ");
+  return `
+    <span class="badge muted">&#1055;&#1086; &#1090;&#1077;&#1088;&#1084;&#1080;&#1085;&#1072;&#1083;&#1072;&#1084;</span>
+    <span class="client-meta">${escapeHtml(summary || "\u0412\u044b\u0431\u0435\u0440\u0438\u0442\u0435 \u0442\u0430\u0440\u0438\u0444\u044b \u0432 \u043a\u0430\u0440\u0442\u043e\u0447\u043a\u0435")}</span>
+  `;
+}
+
+function renderTerminals() {
+  const status = document.querySelector("#statusFilter").value;
+  const filtered = status === "all" ? terminals : terminals.filter(terminal => terminal.status === status);
+
+  document.querySelector("#terminalGrid").innerHTML = filtered.map(terminal => `
+    <article class="terminal-card">
+      <header>
+        <span class="terminal-id">${escapeHtml(terminal.id)}</span>
+        <span class="badge ${statusClasses[terminal.status]}">${statusLabels[terminal.status] || terminal.status}</span>
+      </header>
+      <div>
+        <strong>${escapeHtml(terminal.clientName)}</strong>
+        <span class="client-meta">${escapeHtml([terminal.clientLegalName, terminal.clientOrg].filter(Boolean).join(" · "))}</span>
+        <p>${escapeHtml([terminal.city, terminal.address].filter(Boolean).join(", "))}</p>
+      </div>
+      <p>Последняя активность: ${formatDate(terminal.lastSeen)}</p>
+      <p class="terminal-note">Статус получен из Vendotek</p>
+    </article>
+  `).join("");
+}
+
+function openDocumentDialog(clientId, terminalId) {
+  const client = dashboard.clients.find(item => item.id === clientId);
+  const terminal = client?.terminals.find(item => item.id === terminalId);
+  if (!client || !terminal) return;
+
+  activeViewerClientId = clientId;
+  activeViewerTerminalId = terminalId;
+  document.querySelector("#documentClientId").value = client.id;
+  document.querySelector("#documentTerminalId").value = terminal.id;
+  document.querySelector("#documentTerminalText").textContent = `${client.name}: терминал ${terminal.id}`;
+  document.querySelector("#documentTitle").value = "";
+  document.querySelector("#documentType").value = "Договор";
+  document.querySelector("#documentFile").value = "";
+  document.querySelector("#documentNote").value = "";
+  document.querySelector("#documentMessage").textContent = "";
+  document.querySelector("#documentMessage").classList.remove("error");
+  document.querySelector("#documentDialog").showModal();
+}
+
+function openDocumentViewer(clientId, terminalId, selectedDocumentId = "") {
+  const client = dashboard.clients.find(item => item.id === clientId);
+  const terminal = client?.terminals.find(item => item.id === terminalId);
+  if (!client || !terminal) return;
+
+  activeViewerClientId = clientId;
+  activeViewerTerminalId = terminalId;
+  const documents = terminal.documents || [];
+  const selected = documents.find(document => document.id === selectedDocumentId) || documents[0] || null;
+  document.querySelector("#documentViewerTerminal").textContent = `${client.name}: терминал ${terminal.unitId || terminal.id}`;
+  document.querySelector("#documentViewerList").innerHTML = documents.length
+    ? documents.map((document, index) => `
+      <button type="button" class="${document.id === selected?.id || (!selected && index === 0) ? "active" : ""}" data-view-doc-id="${escapeAttr(document.id)}" data-file-ext="${escapeAttr(getDocumentExtension(document))}">
+        <strong>${escapeHtml(document.title)}</strong>
+        <span>${escapeHtml([document.type, document.fileName].filter(Boolean).join(" · ") || "Без файла")}</span>
+      </button>
+    `).join("")
+    : `<div class="empty-state">Документы не добавлены</div>`;
+  renderDocumentPreview(selected);
+  const viewerDialog = document.querySelector("#documentViewerDialog");
+  if (!viewerDialog.open) {
+    viewerDialog.showModal();
+  }
+}
+
+async function renderDocumentPreview(doc) {
+  const holder = document.querySelector("#documentPreview");
+  if (!holder) return;
+  if (!doc) {
+    holder.innerHTML = `<div class="empty-state">Выберите документ или добавьте новый</div>`;
+    return;
+  }
+
+  const fileName = doc.fileName ? `<span>${escapeHtml(doc.fileName)}</span>` : "";
+  let content = `<div class="empty-state">У документа нет прикрепленного файла</div>`;
+
+  holder.innerHTML = `
+    <div class="document-preview-head">
+      <div>
+        <strong>${escapeHtml(doc.title)}</strong>
+        ${fileName}
+      </div>
+      <div class="document-scroll-controls" aria-label="Прокрутка документа">
+        <button type="button" class="ghost" data-document-scroll="up" title="Листать вверх">↑</button>
+        <button type="button" class="ghost" data-document-scroll="down" title="Листать вниз">↓</button>
+      </div>
+    </div>
+    <div class="document-preview-content" tabindex="0"><div class="loader">Готовим предпросмотр...</div></div>
+    ${doc.note ? `<p>${escapeHtml(doc.note)}</p>` : ""}
+  `;
+
+  const contentHolder = holder.querySelector(".document-preview-content");
+  try {
+    const preview = await requestJson(`/api/terminal-documents/${encodeURIComponent(doc.id)}/preview`);
+    if (preview.mode === "image") {
+      contentHolder.innerHTML = `<img src="${escapeAttr(preview.source)}" alt="${escapeAttr(doc.title)}" />`;
+      return;
+    }
+    if (preview.mode === "pdf") {
+      contentHolder.innerHTML = `<iframe src="${escapeAttr(preview.source)}" title="${escapeAttr(doc.title)}"></iframe>`;
+      return;
+    }
+    contentHolder.innerHTML = preview.html || `<div class="empty-state">Предпросмотр пустой</div>`;
+  } catch (error) {
+    contentHolder.innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function getDocumentExtension(document) {
+  const extension = String(document.fileName || "").split(".").pop();
+  if (extension && extension !== document.fileName) {
+    return extension.slice(0, 5).toUpperCase();
+  }
+  if (String(document.fileType || "").includes("pdf")) return "PDF";
+  if (String(document.fileType || "").startsWith("image/")) return "IMG";
+  return "FILE";
+}
+
+function scrollDocumentPreview(direction) {
+  const content = document.querySelector("#documentPreview .document-preview-content");
+  if (!content) return;
+  const amount = Math.max(280, Math.floor(content.clientHeight * 0.82));
+  const frame = content.querySelector("iframe");
+  if (frame?.contentWindow) {
+    try {
+      frame.contentWindow.scrollBy({
+        top: direction === "up" ? -amount : amount,
+        behavior: "smooth"
+      });
+      return;
+    } catch {
+      // Встроенные PDF-просмотрщики иногда не дают управлять прокруткой извне.
+    }
+  }
+  content.scrollBy({
+    top: direction === "up" ? -amount : amount,
+    behavior: "smooth"
+  });
+  content.focus({ preventScroll: true });
+}
+
+function findActiveViewerDocument(documentId) {
+  const client = dashboard.clients.find(item => item.id === activeViewerClientId);
+  const terminal = client?.terminals.find(item => item.id === activeViewerTerminalId);
+  return (terminal?.documents || []).find(document => document.id === documentId) || null;
+}
+
+async function submitDocument(event) {
+  event.preventDefault();
+  const message = document.querySelector("#documentMessage");
+  message.textContent = "Сохраняем документ...";
+  message.classList.remove("error");
+
+  try {
+    const file = document.querySelector("#documentFile").files[0] || null;
+    const filePayload = file ? await readFileAsDataUrl(file) : {};
+    await requestJson("/api/terminal-documents", {
+      method: "POST",
+      body: JSON.stringify({
+        clientId: document.querySelector("#documentClientId").value,
+        terminalId: document.querySelector("#documentTerminalId").value,
+        title: document.querySelector("#documentTitle").value,
+        type: document.querySelector("#documentType").value,
+        note: document.querySelector("#documentNote").value,
+        ...filePayload
+      })
+    });
+
+    document.querySelector("#documentDialog").close();
+    await loadData();
+    if (activeClientId) {
+      await openClientDetail(activeClientId);
+    }
+    if (activeViewerClientId && activeViewerTerminalId) {
+      openDocumentViewer(activeViewerClientId, activeViewerTerminalId);
+    }
+  } catch (error) {
+    message.textContent = error.message;
+    message.classList.add("error");
+  }
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (file.size > 5_000_000) {
+      reject(new Error("Файл слишком большой. Максимум 5 МБ."));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => resolve({
+      fileName: file.name,
+      fileType: file.type,
+      fileData: reader.result
+    });
+    reader.onerror = () => reject(new Error("Не удалось прочитать файл"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function openPayment(clientId) {
+  const client = dashboard.clients.find(item => item.id === clientId);
+  document.querySelector("#paymentClientId").value = client.id;
+  document.querySelector("#paymentClientId").dataset.name = client.name;
+  document.querySelector("#paymentClient").textContent = `${client.name}: ${client.terminalCount} терминал(ов), к оплате ${formatMoney(client.requiredAmount)}`;
+  document.querySelector("#paymentAmount").value = Math.max(client.balance, client.requiredAmount);
+  document.querySelector("#paymentNote").value = `Оплата за ${dashboard.period}`;
+  document.querySelector("#paymentDialog").showModal();
+}
+
+async function submitPayment(event) {
+  event.preventDefault();
+
+  const clientInput = document.querySelector("#paymentClientId");
+  await requestJson("/api/payments", {
+    method: "POST",
+    body: JSON.stringify({
+      clientId: clientInput.value,
+      clientName: clientInput.dataset.name,
+      amount: Number(document.querySelector("#paymentAmount").value),
+      method: document.querySelector("#paymentMethod").value,
+      note: document.querySelector("#paymentNote").value,
+      period: dashboard.period
+    })
+  });
+
+  document.querySelector("#paymentDialog").close();
+  await loadData();
+}
+
+async function openClientDialog() {
+  const select = document.querySelector("#clientTms");
+  select.innerHTML = `<option value="">Загружаем TMS из Vendotek...</option>`;
+  document.querySelector("#clientInn").value = "";
+  document.querySelector("#clientName").value = "";
+  document.querySelector("#clientMessage").textContent = "";
+  document.querySelector("#clientMessage").classList.remove("error");
+  document.querySelector("#clientDialog").showModal();
+
+  try {
+    const payload = await requestJson("/api/vendotek/clients");
+    const options = payload.clients
+    .map(client => `
+      <option value="${escapeAttr(client.id)}">
+        ${escapeHtml(client.name)} (${escapeHtml(client.orgCode || client.id)})
+      </option>
+    `).join("");
+    select.innerHTML = `<option value="">Выберите TMS из Vendotek</option>${options}`;
+  } catch (error) {
+    select.innerHTML = `<option value="">Не удалось загрузить TMS</option>`;
+    document.querySelector("#clientMessage").textContent = error.message;
+    document.querySelector("#clientMessage").classList.add("error");
+  }
+}
+
+async function submitClient(event) {
+  event.preventDefault();
+  const message = document.querySelector("#clientMessage");
+  message.textContent = "Сохраняем клиента...";
+  message.classList.remove("error");
+
+  try {
+    await requestJson("/api/clients", {
+      method: "POST",
+      body: JSON.stringify({
+        inn: document.querySelector("#clientInn").value,
+        name: document.querySelector("#clientName").value,
+        tms: document.querySelector("#clientTms").value
+      })
+    });
+    document.querySelector("#clientDialog").close();
+    await loadData(true);
+  } catch (error) {
+    message.textContent = error.message;
+    message.classList.add("error");
+  }
+}
+
+async function deleteClientCard(clientId, clientName) {
+  const confirmed = window.confirm(`Удалить карточку клиента "${clientName}"? Документы, тарифы и QR-платежи этой карточки тоже будут удалены.`);
+  if (!confirmed) return;
+
+  await requestJson(`/api/clients/${encodeURIComponent(clientId)}`, {
+    method: "DELETE"
+  });
+
+  if (activeClientId === clientId) {
+    activeClientId = null;
+    showView("clientsView");
+  }
+  await loadData(true);
+}
+
+async function openQrPayment(clientId) {
+  stopQrPolling();
+  const client = dashboard.clients.find(item => item.id === clientId);
+  const holder = document.querySelector("#qrHolder");
+  document.querySelector("#qrClient").textContent = `${client.name}: к оплате ${formatMoney(client.balance)}`;
+  holder.classList.remove("is-error");
+  holder.innerHTML = `<div class="loader">Создаем QR...</div>`;
+  document.querySelector("#qrStatus").textContent = "";
+  document.querySelector("#qrStatus").classList.remove("sync-status--error");
+  document.querySelector("#qrDialog").showModal();
+
+  try {
+    const payload = await requestJson(`/api/clients/${encodeURIComponent(client.id)}/qr-payment`, {
+      method: "POST",
+      body: JSON.stringify({})
+    });
+    if (payload.error) {
+      throw new Error(payload.message || "BePay \u043d\u0435 \u0441\u043e\u0437\u0434\u0430\u043b QR");
+    }
+    const payment = payload.qrPayment;
+    const qrImage = payment.qrCode
+      ? `<img alt="QR" src="data:image/png;base64,${payment.qrCode}" />`
+      : payment.uri
+        ? `<a href="${escapeAttr(payment.uri)}" target="_blank" rel="noreferrer">Open QR link</a>`
+        : `<div class="empty-state">BePay \u043f\u0440\u0438\u043d\u044f\u043b \u0437\u0430\u043f\u0440\u043e\u0441, \u043d\u043e QR-\u043a\u0430\u0440\u0442\u0438\u043d\u043a\u0443 \u043f\u043e\u043a\u0430 \u043d\u0435 \u0432\u0435\u0440\u043d\u0443\u043b.</div>`;
+    holder.innerHTML = `${qrImage}${renderProviderLinks(payment.providers || [])}`;
+    document.querySelector("#qrStatus").textContent = `Проверяем оплату автоматически. Transaction ID: ${payment.transactionId}`;
+    startQrPolling(payment.id);
+  } catch (error) {
+    holder.classList.add("is-error");
+    holder.innerHTML = `<p class="qr-error">${escapeHtml(error.message)}</p>`;
+    document.querySelector("#qrStatus").textContent = "QR \u043d\u0435 \u0441\u043e\u0437\u0434\u0430\u043d. \u041d\u0443\u0436\u043d\u043e \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c \u043e\u0442\u0432\u0435\u0442 BePay, Host \u0438 merchant-\u043a\u043b\u044e\u0447\u0438.";
+    document.querySelector("#qrStatus").classList.add("sync-status--error");
+  }
+}
+
+function renderProviderLinks(providers) {
+  if (!providers.length) return "";
+  return `
+    <div class="provider-links">
+      ${providers.map(provider => `
+        <a href="${escapeAttr(provider.url)}" target="_blank" rel="noreferrer">
+          ${provider.icon ? `<img alt="" src="${escapeAttr(provider.icon)}" />` : ""}
+          <span>${escapeHtml(provider.name)}</span>
+        </a>
+      `).join("")}
+    </div>
+  `;
+}
+
+function startQrPolling(paymentId) {
+  let attempts = 0;
+  const check = async () => {
+    attempts += 1;
+    try {
+      const payload = await requestJson(`/api/qr-payments/${encodeURIComponent(paymentId)}/status`);
+      const payment = payload.qrPayment;
+      const statusText = payment.statusError
+        ? "\u041e\u0436\u0438\u0434\u0430\u0435\u043c QR \u0438\u043b\u0438 webhook BePay"
+        : `\u0421\u0442\u0430\u0442\u0443\u0441 BePay: ${payment.statusName || payment.status}`;
+      document.querySelector("#qrStatus").textContent = statusText;
+      if (Number(payment.status) === 50 || payment.statusName === "Success") {
+        stopQrPolling();
+        document.querySelector("#qrStatus").textContent = "Оплата прошла. Долг закрыт автоматически.";
+        document.querySelector("#qrDialog").close();
+        await showPaymentSuccess();
+        await loadData();
+      } else if (attempts >= 60) {
+        stopQrPolling();
+        document.querySelector("#qrStatus").textContent = "QR еще не оплачен. Окно можно закрыть, позже нажмите оплату снова.";
+      }
+    } catch (error) {
+      document.querySelector("#qrStatus").textContent = error.message;
+    }
+  };
+  check();
+  qrStatusTimer = setInterval(check, 5000);
+}
+
+async function showPaymentSuccess() {
+  const overlay = document.querySelector("#paymentSuccess");
+  const fireworks = document.querySelector("#paymentFireworks");
+  if (!overlay || !fireworks) return;
+
+  const colors = ["#16a34a", "#f59e0b", "#dc2626", "#0ea5e9", "#8b5cf6", "#f97316"];
+  fireworks.innerHTML = Array.from({ length: 42 }, (_, index) => {
+    const angle = (Math.PI * 2 * index) / 42;
+    const radius = 110 + (index % 7) * 22;
+    const originX = 50 + ((index % 3) - 1) * 20;
+    const originY = 42 + (index % 2) * 18;
+    return `
+      <span
+        class="payment-spark"
+        style="
+          --x: ${originX}%;
+          --y: ${originY}%;
+          --dx: ${Math.cos(angle) * radius}px;
+          --dy: ${Math.sin(angle) * radius}px;
+          --delay: ${(index % 9) * 45}ms;
+          --color: ${colors[index % colors.length]};
+        "
+      ></span>
+    `;
+  }).join("");
+
+  overlay.classList.remove("hidden");
+  await new Promise(resolve => setTimeout(resolve, 3200));
+  overlay.classList.add("hidden");
+  fireworks.innerHTML = "";
+}
+
+function stopQrPolling() {
+  if (qrStatusTimer) {
+    clearInterval(qrStatusTimer);
+    qrStatusTimer = null;
+  }
+}
+
+async function updateBillingMode(clientId, clientName, mode) {
+  const response = await requestJson(`/api/clients/${encodeURIComponent(clientId)}/billing-mode`, {
+    method: "PATCH",
+    body: JSON.stringify({ mode, clientName })
+  });
+
+  const client = dashboard.clients.find(item => item.id === clientId);
+  if (client) {
+    client.billingMode = response.mode;
+    client.billingLabel = modeLabels[response.mode];
+    client.rate = response.rate;
+    client.requiredAmount = client.terminalCount * response.rate;
+    client.balance = client.requiredAmount - client.paidAmount;
+    client.isPaid = client.paidAmount >= client.requiredAmount && client.requiredAmount > 0;
+    recalculateStats();
+    renderDashboard();
+    renderClients();
+  }
+}
+
+async function updateTerminalBillingMode(clientId, terminalId, mode) {
+  const response = await requestJson(`/api/clients/${encodeURIComponent(clientId)}/terminals/${encodeURIComponent(terminalId)}/billing-mode`, {
+    method: "PATCH",
+    body: JSON.stringify({ mode })
+  });
+  const client = dashboard.clients.find(item => item.id === clientId);
+  const terminal = client?.terminals?.find(item => item.id === terminalId);
+  if (!client || !terminal) return;
+
+  terminal.billingMode = response.mode;
+  terminal.billingLabel = response.label;
+  terminal.rate = response.rate;
+  recalculateClientBilling(client);
+  renderClientProfile(client);
+  document.querySelector("#clientTerminalList").innerHTML = getVisibleClientTerminals(client)
+    .map(item => renderClientTerminal(client, item))
+    .join("") || `<div class="empty-state">\u041d\u0435\u0442 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u0432 \u0432 \u0441\u0435\u0442\u0438 \u0438\u043b\u0438 \u0441 \u0430\u043a\u0442\u0438\u0432\u043d\u043e\u0441\u0442\u044c\u044e \u0434\u043e 14 \u0434\u043d\u0435\u0439</div>`;
+  recalculateStats();
+  renderDashboard();
+  renderClients();
+}
+
+function recalculateClientBilling(client) {
+  const terminals = client.terminals || [];
+  client.terminalCount = terminals.length;
+  client.requiredAmount = terminals.reduce((sum, terminal) => sum + Number(terminal.rate || 0), 0);
+  client.rentalTerminals = terminals.filter(terminal => terminal.billingMode === "rental").length;
+  client.serviceTerminals = terminals.filter(terminal => terminal.billingMode === "service").length;
+  client.balance = client.requiredAmount - client.paidAmount;
+  client.isPaid = client.paidAmount >= client.requiredAmount && client.requiredAmount > 0;
+}
+
+function recalculateStats() {
+  const clients = dashboard.clients;
+  const requiredAmount = clients.reduce((sum, client) => sum + client.requiredAmount, 0);
+  const paidAmount = clients.reduce((sum, client) => sum + client.paidAmount, 0);
+  dashboard.stats.requiredAmount = requiredAmount;
+  dashboard.stats.paidAmount = paidAmount;
+  dashboard.stats.unpaidAmount = requiredAmount - paidAmount;
+  dashboard.stats.unpaidClients = clients.filter(client => !client.isPaid).length;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function escapeAttr(value) {
+  return escapeHtml(value);
+}
+
+document.querySelector("#loginForm").addEventListener("submit", login);
+document.querySelector("#logoutButton").addEventListener("click", logout);
+document.querySelectorAll(".nav-button").forEach(button => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll(".nav-button").forEach(item => item.classList.remove("active"));
+    button.classList.add("active");
+    showView(`${button.dataset.view}View`);
+  });
+});
+
+document.querySelector("#clientSearch").addEventListener("input", renderClients);
+document.querySelector("#statusFilter").addEventListener("change", renderTerminals);
+document.querySelectorAll("[data-client-tab]").forEach(button => {
+  button.addEventListener("click", () => showClientTab(button.dataset.clientTab));
+});
+document.querySelector("#refreshTransactions").addEventListener("click", () => loadClientTransactions(true));
+document.querySelector("#buildReport").addEventListener("click", () => buildClientReport(true));
+document.querySelector("#refreshData").addEventListener("click", async () => {
+  await loadData(currentUser?.role === "client" ? false : true);
+  if (currentUser?.role !== "client") {
+    await refreshTerminalStatuses();
+  }
+  await refreshActiveClientTerminals();
+});
+document.querySelector("#addClientButton").addEventListener("click", openClientDialog);
+document.querySelector("#closeDialog").addEventListener("click", () => document.querySelector("#paymentDialog").close());
+document.querySelector("#closeClientDialog").addEventListener("click", () => document.querySelector("#clientDialog").close());
+document.querySelector("#backToClients").addEventListener("click", () => showView("clientsView"));
+document.querySelector("#closeDocumentDialog").addEventListener("click", () => document.querySelector("#documentDialog").close());
+document.querySelector("#closeDocumentViewer").addEventListener("click", () => document.querySelector("#documentViewerDialog").close());
+document.querySelector("#viewerAddDocument").addEventListener("click", () => {
+  if (activeViewerClientId && activeViewerTerminalId) {
+    document.querySelector("#documentViewerDialog").close();
+    openDocumentDialog(activeViewerClientId, activeViewerTerminalId);
+  }
+});
+document.querySelector("#closeQrDialog").addEventListener("click", () => {
+  stopQrPolling();
+  document.querySelector("#qrDialog").close();
+});
+document.querySelector("#qrDialog").addEventListener("close", stopQrPolling);
+document.querySelector("#paymentForm").addEventListener("submit", submitPayment);
+document.querySelector("#clientForm").addEventListener("submit", submitClient);
+document.querySelector("#documentForm").addEventListener("submit", submitDocument);
+
+document.addEventListener("click", event => {
+  const documentScrollButton = event.target.closest("[data-document-scroll]");
+  if (documentScrollButton) {
+    scrollDocumentPreview(documentScrollButton.dataset.documentScroll);
+    return;
+  }
+
+  const addDocButton = event.target.closest("[data-add-doc]");
+  if (addDocButton) {
+    openDocumentDialog(addDocButton.dataset.clientId, addDocButton.dataset.addDoc);
+    return;
+  }
+
+  const viewDocsButton = event.target.closest("[data-view-docs]");
+  if (viewDocsButton) {
+    openDocumentViewer(viewDocsButton.dataset.clientId, viewDocsButton.dataset.viewDocs);
+    return;
+  }
+
+  const viewerDocButton = event.target.closest("[data-view-doc-id]");
+  if (viewerDocButton) {
+    document.querySelectorAll("[data-view-doc-id]").forEach(button => button.classList.remove("active"));
+    viewerDocButton.classList.add("active");
+    renderDocumentPreview(findActiveViewerDocument(viewerDocButton.dataset.viewDocId));
+    return;
+  }
+
+  const terminalModeButton = event.target.closest("[data-terminal-mode-client]");
+  if (terminalModeButton) {
+    updateTerminalBillingMode(
+      terminalModeButton.dataset.terminalModeClient,
+      terminalModeButton.dataset.terminalId,
+      terminalModeButton.dataset.mode
+    );
+    return;
+  }
+
+  const deleteClientButton = event.target.closest("[data-delete-client]");
+  if (deleteClientButton) {
+    deleteClientCard(deleteClientButton.dataset.deleteClient, deleteClientButton.dataset.clientName);
+    return;
+  }
+
+  const inlineDocButton = event.target.closest("[data-doc-id]");
+  if (inlineDocButton) {
+    const terminalRow = event.target.closest("[data-terminal-doc]");
+    if (terminalRow) {
+      openDocumentViewer(terminalRow.dataset.clientId, terminalRow.dataset.terminalDoc, inlineDocButton.dataset.docId);
+    }
+    return;
+  }
+
+  const clientRow = event.target.closest("[data-client-row]");
+  if (clientRow && !event.target.closest("button, a, input, select, textarea")) {
+    openClientDetail(clientRow.dataset.clientRow);
+    return;
+  }
+
+  const terminalDocument = event.target.closest("[data-terminal-doc]");
+  if (terminalDocument && !event.target.closest("button, a, input, select, textarea")) {
+    openDocumentViewer(terminalDocument.dataset.clientId, terminalDocument.dataset.terminalDoc);
+    return;
+  }
+
+  const payButton = event.target.closest("[data-pay]");
+  if (payButton) {
+    openPayment(payButton.dataset.pay);
+  }
+
+  const qrButton = event.target.closest("[data-qr]");
+  if (qrButton) {
+    openQrPayment(qrButton.dataset.qr);
+  }
+});
+
+document.addEventListener("pointerover", event => {
+  const segment = event.target.closest(".terminal-ring-segment");
+  if (!segment) return;
+  showChartTooltip(event, {
+    label: segment.dataset.tooltipLabel,
+    value: segment.dataset.tooltipValue,
+    percent: segment.dataset.tooltipPercent,
+    color: segment.dataset.tooltipColor
+  });
+});
+
+document.addEventListener("pointermove", event => {
+  if (event.target.closest(".terminal-ring-segment")) {
+    moveChartTooltip(event);
+  }
+});
+
+document.addEventListener("pointerout", event => {
+  if (event.target.closest(".terminal-ring-segment")) {
+    hideChartTooltip();
+  }
+});
+
+init();

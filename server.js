@@ -1,0 +1,1556 @@
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const mammoth = require("mammoth");
+const XLSX = require("xlsx");
+const AdmZip = require("adm-zip");
+const { VendotekClient } = require("./vendotekClient");
+const { BepayClient } = require("./bepayClient");
+
+loadEnv();
+
+const PORT = Number(process.env.PORT || 3000);
+const ROOT = __dirname;
+const PUBLIC_DIR = path.join(ROOT, "public");
+const DB_PATH = path.join(ROOT, "data", "db.json");
+const CACHE_TTL_MS = Number(process.env.VENDOTEK_CACHE_TTL_MS || 5 * 60 * 1000);
+const ADMIN_EMAIL = (process.env.VENDOTEK_EMAIL || "").toLowerCase();
+
+const BILLING_MODES = {
+  rental: { label: "Аренда", price: 1200 },
+  service: { label: "Обслуживание", price: 450 }
+};
+const DEFAULT_BILLING_MODE = "rental";
+const CLIENT_TERMINAL_VISIBLE_DAYS = 14;
+
+const sessions = new Map();
+const vendotekCache = {
+  expiresAt: 0,
+  clients: null,
+  sync: null,
+  promise: null
+};
+const vendotekOrgCache = {
+  expiresAt: 0,
+  organizations: null,
+  promise: null
+};
+const vendotekClientCache = new Map();
+const CLIENT_TERMINAL_CACHE_TTL_MS = Number(process.env.VENDOTEK_CLIENT_CACHE_TTL_MS || 10_000);
+
+const mimeTypes = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8"
+};
+
+function loadEnv() {
+  const envPath = path.join(__dirname, ".env");
+  if (!fs.existsSync(envPath)) return;
+
+  const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const delimiter = trimmed.indexOf("=");
+    if (delimiter === -1) continue;
+    const key = trimmed.slice(0, delimiter).trim();
+    const value = trimmed.slice(delimiter + 1).trim();
+    if (!process.env[key]) {
+      process.env[key] = value.replace(/^["']|["']$/g, "");
+    }
+  }
+}
+
+function readDb() {
+  if (!fs.existsSync(DB_PATH)) {
+    fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+    writeDb({});
+  }
+  return normalizeDb(JSON.parse(fs.readFileSync(DB_PATH, "utf8").replace(/^\uFEFF/, "")));
+}
+
+function writeDb(db) {
+  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), "utf8");
+}
+
+function normalizeDb(db) {
+  db.clients ||= [];
+  db.billingModes ||= {};
+  db.terminalBillingModes ||= {};
+  db.qrPayments ||= [];
+  db.terminalDocuments ||= {};
+  db.vendotekTransactions ||= {};
+  db.vendotekTransactionSync ||= {};
+  db.sessions ||= {};
+  return db;
+}
+
+function sendJson(res, statusCode, payload, headers = {}) {
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    ...headers
+  });
+  res.end(JSON.stringify(payload));
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function getFileExtension(fileName = "") {
+  return path.extname(String(fileName).toLowerCase()).replace(".", "");
+}
+
+function parseDataUrl(dataUrl, fallbackType = "") {
+  const match = String(dataUrl || "").match(/^data:([^;,]+)?((?:;[^,]+)*),(.*)$/s);
+  if (!match) {
+    return {
+      mimeType: fallbackType || "application/octet-stream",
+      buffer: Buffer.from(String(dataUrl || ""), "base64")
+    };
+  }
+
+  const mimeType = match[1] || fallbackType || "application/octet-stream";
+  const meta = match[2] || "";
+  const payload = match[3] || "";
+  return {
+    mimeType,
+    buffer: meta.includes(";base64")
+      ? Buffer.from(payload, "base64")
+      : Buffer.from(decodeURIComponent(payload), "utf8")
+  };
+}
+
+function findTerminalDocument(db, documentId) {
+  for (const [key, documents] of Object.entries(db.terminalDocuments || {})) {
+    const document = (documents || []).find(item => item.id === documentId);
+    if (document) {
+      const [clientId, terminalId] = key.split("::");
+      return { clientId, terminalId, document };
+    }
+  }
+  return null;
+}
+
+function decodeXmlText(value = "") {
+  return String(value)
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
+}
+
+function renderTextPreview(text, title = "") {
+  return `
+    <section class="generated-preview generated-preview--text">
+      ${title ? `<h3>${escapeHtml(title)}</h3>` : ""}
+      <pre>${escapeHtml(text || "Нет текста для предпросмотра")}</pre>
+    </section>
+  `;
+}
+
+function renderPowerPointPreview(buffer) {
+  const zip = new AdmZip(buffer);
+  const slides = zip.getEntries()
+    .filter(entry => /^ppt\/slides\/slide\d+\.xml$/i.test(entry.entryName))
+    .sort((a, b) => a.entryName.localeCompare(b.entryName, undefined, { numeric: true }));
+
+  const html = slides.map((entry, index) => {
+    const xml = entry.getData().toString("utf8");
+    const parts = [...xml.matchAll(/<a:t>(.*?)<\/a:t>/gs)]
+      .map(match => decodeXmlText(match[1]).trim())
+      .filter(Boolean);
+    return `
+      <article class="generated-slide">
+        <strong>Слайд ${index + 1}</strong>
+        ${parts.length ? parts.map(part => `<p>${escapeHtml(part)}</p>`).join("") : "<p>Текст на слайде не найден</p>"}
+      </article>
+    `;
+  }).join("");
+
+  return `
+    <section class="generated-preview generated-preview--slides">
+      ${html || "<p>Не удалось прочитать слайды</p>"}
+    </section>
+  `;
+}
+
+async function buildDocumentPreview(document) {
+  if (!document.fileData) {
+    return { mode: "html", html: renderTextPreview("У документа нет прикрепленного файла", document.title) };
+  }
+
+  const { mimeType, buffer } = parseDataUrl(document.fileData, document.fileType);
+  const extension = getFileExtension(document.fileName);
+  const type = String(document.fileType || mimeType || "").toLowerCase();
+
+  if (type.startsWith("image/")) {
+    return { mode: "image", source: document.fileData };
+  }
+
+  if (type.includes("pdf") || extension === "pdf") {
+    return { mode: "pdf", source: `${document.fileData}#toolbar=0&navpanes=0&scrollbar=1&view=FitH` };
+  }
+
+  if (extension === "docx" || type.includes("wordprocessingml")) {
+    const result = await mammoth.convertToHtml({ buffer });
+    return { mode: "html", html: `<section class="generated-preview generated-preview--docx">${result.value || "<p>Документ пустой</p>"}</section>` };
+  }
+
+  if (["xlsx", "xls", "ods"].includes(extension) || type.includes("spreadsheet") || type.includes("excel")) {
+    const workbook = XLSX.read(buffer, { type: "buffer" });
+    const sheets = workbook.SheetNames.map(name => `
+      <section class="generated-sheet">
+        <h3>${escapeHtml(name)}</h3>
+        ${XLSX.utils.sheet_to_html(workbook.Sheets[name], { id: `sheet-${crypto.randomUUID()}` })}
+      </section>
+    `).join("");
+    return { mode: "html", html: `<section class="generated-preview generated-preview--sheet">${sheets || "<p>Таблицы не найдены</p>"}</section>` };
+  }
+
+  if (extension === "pptx" || type.includes("presentationml")) {
+    return { mode: "html", html: renderPowerPointPreview(buffer) };
+  }
+
+  if (["txt", "csv", "log", "json", "xml", "html", "md"].includes(extension) || type.startsWith("text/") || type.includes("json") || type.includes("xml")) {
+    return { mode: "html", html: renderTextPreview(buffer.toString("utf8"), document.title) };
+  }
+
+  return {
+    mode: "html",
+    html: renderTextPreview(
+      `Формат "${escapeHtml(document.fileName || document.fileType || "файл")}" не поддерживает полноценный встроенный предпросмотр. Файл сохранен в карточке терминала, скачивание в окне просмотра отключено.`,
+      document.title
+    )
+  };
+}
+
+function collectBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", chunk => {
+      body += chunk;
+      if (body.length > 8_000_000) {
+        req.destroy();
+        reject(new Error("Request body is too large"));
+      }
+    });
+    req.on("end", () => {
+      try {
+        resolve(body ? JSON.parse(body) : {});
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function getPeriod(date = new Date()) {
+  return date.toISOString().slice(0, 7);
+}
+
+function buildPaymentDescription(client, period) {
+  const clientRef = String(client?.id || "client").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24) || "client";
+  return `Terminal service ${clientRef} ${period}`.slice(0, 99);
+}
+
+function createVendotekClient(credentials = {}) {
+  return new VendotekClient({
+    host: process.env.VENDOTEK_HOST,
+    email: credentials.email || process.env.VENDOTEK_EMAIL,
+    password: credentials.password || process.env.VENDOTEK_PASSWORD,
+    apiKey: credentials.apiKey || process.env.VENDOTEK_API_KEY,
+    rootOrg: process.env.VENDOTEK_ROOT_ORG,
+    autoGenerateApiKey: process.env.VENDOTEK_AUTO_GENERATE_API_KEY === "true"
+  });
+}
+
+function createBepayClient() {
+  return new BepayClient({
+    baseUrl: process.env.BEPAY_BASE_URL,
+    merchantId: process.env.BEPAY_MERCHANT_ID,
+    secretKey: process.env.BEPAY_MERCHANT_SECRET_KEY,
+    qrPath: process.env.BEPAY_QR_PATH,
+    statusPath: process.env.BEPAY_STATUS_PATH,
+    amountMultiplier: process.env.BEPAY_AMOUNT_MULTIPLIER,
+    qrTtlMinutes: process.env.BEPAY_QR_TTL_MINUTES
+  });
+}
+
+async function fetchVendotekClients(force = false) {
+  const now = Date.now();
+  if (!force && vendotekCache.clients && vendotekCache.expiresAt > now) {
+    return { clients: vendotekCache.clients, sync: vendotekCache.sync };
+  }
+
+  if (!force && vendotekCache.promise) {
+    return vendotekCache.promise;
+  }
+
+  vendotekCache.promise = (async () => {
+    const client = createVendotekClient();
+    const clients = await client.fetchClients();
+    const sync = {
+      ok: true,
+      source: "vendotek",
+      cachedUntil: new Date(Date.now() + CACHE_TTL_MS).toISOString(),
+      message: `Данные загружены из Vendotek: ${clients.length} клиент(ов)`
+    };
+    vendotekCache.clients = clients;
+    vendotekCache.sync = sync;
+    vendotekCache.expiresAt = Date.now() + CACHE_TTL_MS;
+    vendotekCache.promise = null;
+    return { clients, sync };
+  })().catch(error => {
+    vendotekCache.promise = null;
+    if (vendotekCache.clients) {
+      return {
+        clients: vendotekCache.clients,
+        sync: {
+          ok: false,
+          source: "vendotek-cache",
+          message: `Vendotek недоступен, показан последний кэш. ${error.message}`
+        }
+      };
+    }
+    throw error;
+  });
+
+  return vendotekCache.promise;
+}
+
+async function fetchVendotekOrganizations(force = false) {
+  const now = Date.now();
+  if (!force && vendotekOrgCache.organizations && vendotekOrgCache.expiresAt > now) {
+    return vendotekOrgCache.organizations;
+  }
+
+  if (!force && vendotekOrgCache.promise) {
+    return vendotekOrgCache.promise;
+  }
+
+  vendotekOrgCache.promise = (async () => {
+    const client = createVendotekClient();
+    const organizations = await client.fetchOrganizations();
+    vendotekOrgCache.organizations = organizations;
+    vendotekOrgCache.expiresAt = Date.now() + CACHE_TTL_MS;
+    vendotekOrgCache.promise = null;
+    return organizations;
+  })().catch(error => {
+    vendotekOrgCache.promise = null;
+    throw error;
+  });
+
+  return vendotekOrgCache.promise;
+}
+
+async function fetchVendotekClientByOrg(orgName, force = false) {
+  const cached = vendotekClientCache.get(orgName);
+  if (!force && cached?.client && cached.expiresAt > Date.now()) {
+    return cached.client;
+  }
+  if (!force && cached?.promise) {
+    return cached.promise;
+  }
+
+  const client = createVendotekClient();
+  const promise = client.fetchClientByOrg(orgName)
+    .then(result => {
+      vendotekClientCache.set(orgName, {
+        client: result,
+        expiresAt: Date.now() + CLIENT_TERMINAL_CACHE_TTL_MS,
+        promise: null
+      });
+      return result;
+    })
+    .catch(error => {
+      if (cached?.client) return cached.client;
+      vendotekClientCache.delete(orgName);
+      throw error;
+    });
+  vendotekClientCache.set(orgName, {
+    client: cached?.client || null,
+    expiresAt: cached?.expiresAt || 0,
+    promise
+  });
+  return promise;
+}
+
+async function fetchVendotekTerminalStats(force = false) {
+  const loaded = await fetchVendotekClients(force);
+  const terminals = loaded.clients.flatMap(client => client.terminals || []);
+  const counts = terminals.reduce((acc, terminal) => {
+    acc[terminal.status] = (acc[terminal.status] || 0) + 1;
+    return acc;
+  }, {});
+
+  return {
+    total: terminals.length,
+    online: counts.online || 0,
+    error: 0,
+    offlineRecent: counts.offline_recent || 0,
+    offlineLong: (counts.offline_long || 0) + (counts.error || 0),
+    offlineStale: counts.offline_stale || 0,
+    sync: loaded.sync
+  };
+}
+
+function getLocalClientsById(db) {
+  const map = new Map();
+  for (const client of db.clients || []) {
+    map.set(client.id, client);
+  }
+  return map;
+}
+
+function buildLocalClients(db, session) {
+  const localClients = (db.clients || []).filter(client => client.inn && client.tms);
+  const visibleClients = session?.role === "admin"
+    ? localClients
+    : localClients.filter(client => canManageClient(session, client.id) || canManageClient(session, client.tms));
+
+  return visibleClients.map(client => {
+    const terminalModes = Object.entries(db.terminalBillingModes || {})
+      .filter(([key]) => key.startsWith(`${client.id}::`))
+      .map(([, mode]) => BILLING_MODES[mode] ? mode : DEFAULT_BILLING_MODE);
+    const knownRequiredAmount = terminalModes.reduce((sum, mode) => sum + BILLING_MODES[mode].price, 0);
+    const unknownTerminalCount = Math.max(0, Number(client.terminalCount || 0) - terminalModes.length);
+    return {
+    id: client.id,
+    name: client.name || client.id,
+    inn: client.inn || "",
+    tms: client.tms || client.id,
+    vendotekName: client.vendotekName || "",
+    orgCode: client.tms || client.id,
+    legalName: client.legalName || "",
+    contact: client.contact || "",
+    city: client.city || "",
+    terminals: [],
+    terminalCount: Number(client.terminalCount || 0),
+    requiredAmount: knownRequiredAmount + unknownTerminalCount * BILLING_MODES[DEFAULT_BILLING_MODE].price,
+    rentalTerminals: terminalModes.filter(mode => mode === "rental").length + unknownTerminalCount,
+    serviceTerminals: terminalModes.filter(mode => mode === "service").length,
+    payments: client.payments || []
+  };
+  });
+}
+
+function getTerminalDocumentKey(clientId, terminalId) {
+  return `${clientId}::${terminalId}`;
+}
+
+function getTerminalBillingKey(clientId, terminalId) {
+  return `${clientId}::${terminalId}`;
+}
+
+function getTerminalBillingMode(db, clientId, terminalId) {
+  const key = getTerminalBillingKey(clientId, terminalId);
+  const mode = db.terminalBillingModes?.[key] || DEFAULT_BILLING_MODE;
+  return BILLING_MODES[mode] ? mode : DEFAULT_BILLING_MODE;
+}
+
+function applyTerminalBilling(db, clientId, terminal) {
+  const billingMode = getTerminalBillingMode(db, clientId, terminal.id);
+  return {
+    ...terminal,
+    billingMode,
+    billingLabel: BILLING_MODES[billingMode].label,
+    rate: BILLING_MODES[billingMode].price
+  };
+}
+
+function isClientVisibleTerminal(terminal) {
+  if (terminal.status === "online") return true;
+  const lastSeenAt = Date.parse(terminal.lastSeen || "");
+  if (!Number.isFinite(lastSeenAt)) return false;
+  return Date.now() - lastSeenAt <= CLIENT_TERMINAL_VISIBLE_DAYS * 24 * 60 * 60 * 1000;
+}
+
+async function loadClients(db, session, options = {}) {
+  return {
+    source: "local",
+    clients: buildLocalClients(db, session),
+    sync: {
+      ok: true,
+      source: "local",
+      message: `Локальная база клиентов: ${buildLocalClients(db, session).length} карточк(и). Терминалы клиента загружаются при входе в карточку.`
+    }
+  };
+}
+
+async function enrichLocalClientWithVisibleTerminals(db, client, force = false) {
+  const tms = client.tms || client.orgCode || client.id;
+  if (!tms) return client;
+
+  try {
+    const vendotekClient = await fetchVendotekClientByOrg(tms, force);
+    const terminals = (vendotekClient?.terminals || [])
+      .map(terminal => applyTerminalBilling(db, client.id, terminal))
+      .filter(isClientVisibleTerminal);
+
+    return {
+      ...client,
+      city: vendotekClient?.city || client.city || "",
+      vendotekName: vendotekClient?.name || client.vendotekName || tms,
+      terminalCount: terminals.length,
+      terminals
+    };
+  } catch {
+    return client;
+  }
+}
+
+function filterClientsForSession(clients, session) {
+  if (!session || session.role === "admin") return clients;
+  const allowed = new Set(session.allowedOrgs || []);
+  if (!allowed.size) return [];
+  return clients.filter(client => allowed.has(client.id) || allowed.has(client.orgCode));
+}
+
+function clientSummary(client, period = getPeriod()) {
+  const terminalCount = client.terminals.length || Number(client.terminalCount || 0);
+  const terminalRates = client.terminals.length
+    ? client.terminals.map(terminal => Number(terminal.rate || BILLING_MODES[DEFAULT_BILLING_MODE].price))
+    : [];
+  const requiredAmount = terminalRates.length
+    ? terminalRates.reduce((sum, rate) => sum + rate, 0)
+    : Number(client.requiredAmount || terminalCount * BILLING_MODES[DEFAULT_BILLING_MODE].price);
+  const paidAmount = client.payments
+    .filter(payment => payment.period === period)
+    .reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+  const serviceTerminals = client.terminals.length
+    ? client.terminals.filter(terminal => terminal.billingMode === "service").length
+    : Number(client.serviceTerminals || 0);
+  const rentalTerminals = client.terminals.length
+    ? client.terminals.filter(terminal => terminal.billingMode === "rental").length
+    : Number(client.rentalTerminals ?? terminalCount);
+
+  return {
+    ...client,
+    billingMode: "per-terminal",
+    billingLabel: "По терминалам",
+    rate: 0,
+    rentalTerminals,
+    serviceTerminals,
+    terminalCount,
+    requiredAmount,
+    paidAmount,
+    balance: requiredAmount - paidAmount,
+    isPaid: paidAmount >= requiredAmount && requiredAmount > 0
+  };
+}
+
+async function buildDashboard(db, session, options = {}) {
+  const period = getPeriod();
+  const loaded = await loadClients(db, session, options);
+  const fastClientDashboard = Boolean(options.fast);
+  let terminalStats = {
+    total: 0,
+    online: 0,
+    error: 0,
+    offlineRecent: 0,
+    offlineLong: 0,
+    offlineStale: 0
+  };
+  let statsSync = null;
+  if (!fastClientDashboard) try {
+    const vendotekStats = await fetchVendotekTerminalStats(Boolean(options.force));
+    terminalStats = {
+      total: vendotekStats.total,
+      online: vendotekStats.online,
+      error: vendotekStats.error,
+      offlineRecent: vendotekStats.offlineRecent,
+      offlineLong: vendotekStats.offlineLong,
+      offlineStale: vendotekStats.offlineStale
+    };
+    statsSync = vendotekStats.sync;
+  } catch (error) {
+    statsSync = {
+      ok: false,
+      source: "vendotek",
+      message: `Не удалось загрузить статистику терминалов Vendotek. ${error.message}`
+    };
+  }
+  const enrichedClients = fastClientDashboard
+    ? loaded.clients
+    : await Promise.all(
+      loaded.clients.map(client => enrichLocalClientWithVisibleTerminals(db, client, Boolean(options.force)))
+    );
+  const clients = enrichedClients.map(client => clientSummary(client, period));
+  const terminalCount = fastClientDashboard
+    ? clients.reduce((sum, client) => sum + Number(client.terminalCount || 0), 0)
+    : terminalStats.total;
+  const requiredAmount = clients.reduce((sum, client) => sum + client.requiredAmount, 0);
+  const paidAmount = clients.reduce((sum, client) => sum + client.paidAmount, 0);
+  const onlineTerminals = terminalStats.online;
+
+  return {
+    period,
+    servicePrice: BILLING_MODES.rental.price,
+    rates: BILLING_MODES,
+    user: publicSession(session),
+    sync: {
+      ok: loaded.sync.ok && (statsSync?.ok ?? true),
+      source: "local+vendotek",
+      message: fastClientDashboard
+        ? "\u0414\u0430\u043d\u043d\u044b\u0435 \u043e\u0442\u043a\u0440\u044b\u0442\u044b \u0432 \u0431\u044b\u0441\u0442\u0440\u043e\u043c \u0440\u0435\u0436\u0438\u043c\u0435. \u0421\u0442\u0430\u0442\u0443\u0441\u044b TMS \u043e\u0431\u043d\u043e\u0432\u043b\u044f\u044e\u0442\u0441\u044f \u0432 \u0444\u043e\u043d\u0435."
+        : `${loaded.sync.message} \u0421\u0442\u0430\u0442\u0438\u0441\u0442\u0438\u043a\u0430 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u0432 Vendotek: ${terminalStats.total} \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b(\u043e\u0432).`
+    },
+    terminalStats,
+    stats: {
+      clientCount: clients.length,
+      terminalCount,
+      onlineTerminals,
+      requiredAmount,
+      paidAmount,
+      unpaidAmount: requiredAmount - paidAmount,
+      unpaidClients: clients.filter(client => !client.isPaid).length
+    },
+    clients,
+    terminals: []
+  };
+}
+
+function listTerminalsFromClients(clients) {
+  return clients.flatMap(client =>
+    client.terminals.map(terminal => ({
+      ...terminal,
+      clientId: client.id,
+      clientName: client.name,
+      clientOrg: client.orgCode || client.id,
+      clientLegalName: client.legalName || "",
+      city: terminal.city || client.city
+    }))
+  );
+}
+
+function ensureLocalClient(db, clientId, clientName) {
+  let client = db.clients.find(item => item.id === clientId);
+  if (!client) {
+    client = {
+      id: clientId,
+      name: clientName || clientId,
+      inn: "",
+      tms: clientId,
+      contact: "",
+      city: "",
+      terminals: [],
+      payments: []
+    };
+    db.clients.push(client);
+  }
+  client.payments ||= [];
+  return client;
+}
+
+function saveLinkedClient(db, body, vendotekOrganizations) {
+  const inn = String(body.inn || "").trim();
+  const name = String(body.name || "").trim();
+  const tms = String(body.tms || body.vendotekOrg || "").trim();
+
+  if (!inn || !name || !tms) {
+    throw new Error("Заполните ИНН, наименование и привязку к Vendotek/TMS");
+  }
+
+  const vendotekOrg = vendotekOrganizations.find(org => org.name === tms || org.id === tms);
+  if (!vendotekOrg) {
+    throw new Error("Выбранный TMS не найден в Vendotek");
+  }
+
+  const client = ensureLocalClient(db, vendotekOrg.name, name);
+  client.name = name;
+  client.inn = inn;
+  client.tms = vendotekOrg.name;
+  client.vendotekName = vendotekOrg.display_name || vendotekOrg.name;
+  client.terminalCount = Number(client.terminalCount || 0);
+  client.updatedAt = new Date().toISOString();
+  db.billingModes[client.id] ||= DEFAULT_BILLING_MODE;
+  return client;
+}
+
+function addTerminalDocument(db, body) {
+  const clientId = String(body.clientId || "").trim();
+  const terminalId = String(body.terminalId || "").trim();
+  const title = String(body.title || "").trim();
+  const type = String(body.type || "").trim();
+  const note = String(body.note || "").trim();
+  const fileName = String(body.fileName || "").trim();
+  const fileType = String(body.fileType || "").trim();
+  const fileData = String(body.fileData || "").trim();
+
+  if (!clientId || !terminalId || !title) {
+    throw new Error("Укажите клиента, терминал и название документа");
+  }
+
+  const document = {
+    id: `doc-${crypto.randomUUID()}`,
+    title,
+    type,
+    note,
+    fileName,
+    fileType,
+    fileData,
+    createdAt: new Date().toISOString()
+  };
+
+  const key = getTerminalDocumentKey(clientId, terminalId);
+  db.terminalDocuments[key] ||= [];
+  db.terminalDocuments[key].push(document);
+  return document;
+}
+
+function deleteLocalClient(db, clientId) {
+  const index = db.clients.findIndex(client => client.id === clientId);
+  if (index === -1) return null;
+
+  const [client] = db.clients.splice(index, 1);
+  delete db.billingModes[clientId];
+
+  for (const key of Object.keys(db.terminalBillingModes || {})) {
+    if (key.startsWith(`${clientId}::`)) delete db.terminalBillingModes[key];
+  }
+  for (const key of Object.keys(db.terminalDocuments || {})) {
+    if (key.startsWith(`${clientId}::`)) delete db.terminalDocuments[key];
+  }
+
+  db.qrPayments = (db.qrPayments || []).filter(payment => payment.clientId !== clientId);
+  vendotekClientCache.delete(client.tms || client.orgCode || client.id);
+  return client;
+}
+
+async function loadClientTerminalsFromVendotek(db, session, clientId, options = {}) {
+  const localClient = db.clients.find(client => client.id === clientId);
+  if (!localClient) {
+    throw new Error("Клиент не найден в локальной базе");
+  }
+  if (!canManageClient(session, localClient.id) && !canManageClient(session, localClient.tms)) {
+    const error = new Error("Нет доступа к этому клиенту");
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const tms = localClient.tms || localClient.id;
+  const vendotekClient = await fetchVendotekClientByOrg(tms, Boolean(options.force));
+  const terminals = (vendotekClient?.terminals || [])
+    .map(terminal => ({
+    ...applyTerminalBilling(db, localClient.id, terminal),
+    documents: db.terminalDocuments[getTerminalDocumentKey(localClient.id, terminal.id)] || []
+    }))
+    .filter(isClientVisibleTerminal);
+
+  localClient.terminalCount = terminals.length;
+  localClient.city = vendotekClient?.city || localClient.city || "";
+  localClient.vendotekName = vendotekClient?.name || localClient.vendotekName || tms;
+  localClient.lastTerminalSyncAt = new Date().toISOString();
+
+  return clientSummary({
+    ...localClient,
+    orgCode: tms,
+    terminals,
+    payments: localClient.payments || []
+  });
+}
+
+function parseDateRange(url) {
+  const now = new Date();
+  const defaultFrom = new Date(now);
+  defaultFrom.setDate(defaultFrom.getDate() - 7);
+  const fromValue = url.searchParams.get("from") || defaultFrom.toISOString().slice(0, 10);
+  const toValue = url.searchParams.get("to") || now.toISOString().slice(0, 10);
+  const from = new Date(`${fromValue}T00:00:00`);
+  const to = new Date(`${toValue}T23:59:59`);
+  return { fromValue, toValue, from, to };
+}
+
+function normalizeVendotekTransaction(raw, clientId, terminalsByUnit = new Map()) {
+  const payments = Array.isArray(raw.payment) ? raw.payment : [];
+  const mainPayment = payments[0] || {};
+  const cashAmount = payments.reduce((sum, payment) => sum + Number(payment.cash_amount || 0), 0);
+  const cashlessAmount = payments.reduce((sum, payment) => sum + Number(payment.cashless_amount || 0), 0);
+  const amount = cashAmount + cashlessAmount;
+  const unitId = String(raw.unit_id || "");
+  const terminal = terminalsByUnit.get(unitId) || {};
+  const cashlessBody = mainPayment.cashless_body || {};
+  const approved = payments.length ? payments.every(payment => payment.approved !== false) : Boolean(raw.completed);
+  const cancelled = Boolean(raw.cancelled);
+  const completed = Boolean(raw.completed);
+  const occurredAt = mainPayment.pos_localtime_at || raw.pos_localtime_at || new Date().toISOString();
+
+  return {
+    id: `${clientId}:${raw.id}`,
+    vendotekId: raw.id,
+    changeId: Number(raw.change_id || 0),
+    clientId,
+    unitId,
+    terminalId: String(raw.terminal_id || terminal.tid || ""),
+    serialNumber: terminal.serialNumber || "",
+    terminalName: terminal.unitId || terminal.id || unitId,
+    organization: raw.organization || "",
+    productName: raw.product_name || (raw.products || []).map(product => product.name).filter(Boolean).join(", "),
+    amount,
+    cashAmount,
+    cashlessAmount,
+    currency: raw.currency || "KGS",
+    method: cashlessAmount > 0 ? "cashless" : "cash",
+    type: mainPayment.name || "SALE",
+    status: cancelled ? "cancelled" : (approved && completed ? "approved" : (approved ? "pending" : "declined")),
+    approved,
+    completed,
+    cancelled,
+    occurredAt,
+    rrn: cashlessBody.rrn || "",
+    invoice: cashlessBody.invoice || "",
+    authId: cashlessBody.auth_id || "",
+    pan: cashlessBody.pan || "",
+    issuer: cashlessBody.issuer || cashlessBody.host_name || "",
+    responseCode: cashlessBody.response_code || "",
+    location: raw.location || terminal.address || "",
+    raw
+  };
+}
+
+async function syncClientTransactionsFromVendotek(db, session, clientId, options = {}) {
+  const localClient = db.clients.find(client => client.id === clientId);
+  if (!localClient) {
+    throw new Error("Клиент не найден в локальной базе");
+  }
+  if (!canManageClient(session, localClient.id) && !canManageClient(session, localClient.tms)) {
+    const error = new Error("Нет доступа к этому клиенту");
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const tms = localClient.tms || localClient.id;
+  const vendotekClient = await fetchVendotekClientByOrg(tms, Boolean(options.force));
+  const terminalsByUnit = new Map((vendotekClient?.terminals || []).map(terminal => [String(terminal.unitId || terminal.id), terminal]));
+  const api = createVendotekClient();
+  const syncKey = localClient.id;
+  const syncState = db.vendotekTransactionSync[syncKey] || {};
+  let minId = options.full ? 0 : Number(syncState.nextMinId || 0);
+  let restarted = minId === 0;
+  let fetched = 0;
+  let maxChangeId = Number(syncState.maxChangeId || 0);
+
+  db.vendotekTransactions[syncKey] ||= [];
+  const byId = new Map(db.vendotekTransactions[syncKey].map(item => [String(item.vendotekId), item]));
+
+  for (let page = 0; page < 20; page += 1) {
+    const payload = await api.fetchVends(tms, { minId, restarted });
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    for (const item of items) {
+      const normalized = normalizeVendotekTransaction(item, localClient.id, terminalsByUnit);
+      byId.set(String(item.id), normalized);
+      maxChangeId = Math.max(maxChangeId, Number(item.change_id || 0));
+    }
+    fetched += items.length;
+    if (payload?.next_id == null) break;
+    minId = Number(payload.next_id);
+    restarted = false;
+  }
+
+  db.vendotekTransactions[syncKey] = Array.from(byId.values())
+    .sort((a, b) => new Date(b.occurredAt) - new Date(a.occurredAt));
+  db.vendotekTransactionSync[syncKey] = {
+    tms,
+    nextMinId: maxChangeId ? maxChangeId + 1 : minId,
+    maxChangeId,
+    lastSyncAt: new Date().toISOString(),
+    lastFetched: fetched
+  };
+  return {
+    client: localClient,
+    transactions: db.vendotekTransactions[syncKey],
+    sync: db.vendotekTransactionSync[syncKey]
+  };
+}
+
+function filterTransactionsByDate(transactions, range) {
+  return transactions.filter(transaction => {
+    const time = Date.parse(transaction.occurredAt || "");
+    return Number.isFinite(time) && time >= range.from.getTime() && time <= range.to.getTime();
+  });
+}
+
+function buildTransactionReport(transactions, range) {
+  const totals = transactions.reduce((acc, transaction) => {
+    acc.count += 1;
+    acc.amount += Number(transaction.amount || 0);
+    acc.cash += Number(transaction.cashAmount || 0);
+    acc.cashless += Number(transaction.cashlessAmount || 0);
+    if (transaction.status === "approved") acc.approved += 1;
+    if (transaction.status === "cancelled") acc.cancelled += 1;
+    if (transaction.status === "declined") acc.declined += 1;
+    return acc;
+  }, { count: 0, amount: 0, cash: 0, cashless: 0, approved: 0, cancelled: 0, declined: 0 });
+
+  const byTerminal = Array.from(transactions.reduce((map, transaction) => {
+    const key = transaction.unitId || transaction.terminalName || "unknown";
+    const row = map.get(key) || {
+      unitId: key,
+      terminalName: transaction.terminalName || key,
+      serialNumber: transaction.serialNumber || "",
+      count: 0,
+      amount: 0
+    };
+    row.count += 1;
+    row.amount += Number(transaction.amount || 0);
+    map.set(key, row);
+    return map;
+  }, new Map()).values()).sort((a, b) => b.amount - a.amount);
+
+  return {
+    period: { from: range.fromValue, to: range.toValue },
+    totals,
+    byTerminal
+  };
+}
+
+function findQrPayment(db, transactionId) {
+  return db.qrPayments.find(payment =>
+    payment.id === transactionId ||
+    payment.transactionId === transactionId ||
+    payment.userGuid === transactionId ||
+    payment.bankTransactionId === transactionId
+  );
+}
+
+function isSuccessfulQrStatus(status) {
+  return status === 50 || status === "50" || status === "Success" || status === "SUCCESS" || status === "PROCESSED";
+}
+
+function addProcessedQrPayment(db, qrPayment, webhookPayload = {}) {
+  const client = ensureLocalClient(db, qrPayment.clientId, qrPayment.clientName);
+  const provider = qrPayment.provider || "qr";
+  const existing = client.payments.find(payment => payment.provider === provider && payment.transactionId === qrPayment.transactionId);
+  if (existing) return existing;
+
+  const payment = {
+    id: `pay-${crypto.randomUUID()}`,
+    period: qrPayment.period || getPeriod(),
+    amount: webhookPayload.amount ? Number(webhookPayload.amount) / 100 : Number(qrPayment.amount),
+    method: `${provider}_qr`,
+    provider,
+    transactionId: qrPayment.transactionId,
+    bankTransactionId: webhookPayload.transaction_id || webhookPayload.transactionId || qrPayment.bankTransactionId || "",
+    paidAt: new Date().toISOString(),
+    note: provider === "bepay" ? "QR BePay" : "QR payment"
+  };
+  client.payments.push(payment);
+  return payment;
+}
+
+function setClientBillingMode(db, clientId, mode) {
+  if (!BILLING_MODES[mode]) {
+    throw new Error("Некорректный тип обслуживания");
+  }
+  db.billingModes[clientId] = mode;
+  return mode;
+}
+
+async function login(req, res) {
+  const body = await collectBody(req);
+  const email = String(body.email || "").trim();
+  const password = String(body.password || "");
+
+  if (!email || !password) {
+    return sendJson(res, 400, { message: "Введите логин и пароль" });
+  }
+
+  const client = createVendotekClient({ email, password, apiKey: "" });
+  const auth = await client.authenticate();
+  const session = buildSession(email, auth.self, auth.env);
+  sessions.set(session.id, session);
+  const db = readDb();
+  db.sessions[session.id] = session;
+  writeDb(db);
+
+  sendJson(res, 200, { user: publicSession(session) }, {
+    "Set-Cookie": `tb_session=${session.id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`
+  });
+}
+
+async function createQrPayment(req, res, session, clientId) {
+  const db = readDb();
+  const period = getPeriod();
+  const client = await loadClientTerminalsFromVendotek(db, session, clientId);
+
+  if (!client) {
+    return sendJson(res, 404, { message: "Client not found" });
+  }
+  if (client.balance <= 0) {
+    return sendJson(res, 400, { message: "Client has no unpaid balance" });
+  }
+
+  try {
+    const bepay = createBepayClient();
+    const userGuid = crypto.randomUUID();
+    const paymentResult = await bepay.generateQr({
+      amount: client.balance,
+      description: buildPaymentDescription(client, period),
+      userGuid
+    });
+    const transactionId = paymentResult.transactionId || userGuid;
+    const qrPayment = {
+      id: `qr-${crypto.randomUUID()}`,
+      provider: "bepay",
+      clientId: client.id,
+      clientName: client.name,
+      period,
+      amount: client.balance,
+      status: paymentResult.status || 10,
+      statusName: paymentResult.statusName || "Created",
+      reason: paymentResult.reason || "",
+      transactionId,
+      userGuid: paymentResult.userGuid || userGuid,
+      hasGatewayTransactionId: paymentResult.hasGatewayTransactionId || false,
+      qrCode: paymentResult.qrCode || "",
+      uri: paymentResult.uri || "",
+      providers: paymentResult.providers || [],
+      expiresAt: paymentResult.expiresAt || "",
+      createdAt: new Date().toISOString(),
+      gatewayPayload: paymentResult.raw || {}
+    };
+
+    db.qrPayments.push(qrPayment);
+    if (paymentResult.paid || isSuccessfulQrStatus(qrPayment.status)) {
+      addProcessedQrPayment(db, qrPayment, paymentResult.raw || {});
+    }
+    writeDb(db);
+    return sendJson(res, 201, { qrPayment });
+  } catch (error) {
+    return sendJson(res, 200, {
+      error: true,
+      message: error.message,
+      qrPayment: null
+    });
+  }
+}
+
+async function checkQrPaymentStatus(req, res, session, paymentId) {
+  const db = readDb();
+  const qrPayment = findQrPayment(db, paymentId);
+  if (!qrPayment) {
+    return sendJson(res, 404, { message: "QR payment not found" });
+  }
+  if (!canManageClient(session, qrPayment.clientId)) {
+    return sendJson(res, 403, { message: "No access to this payment" });
+  }
+
+  if (isSuccessfulQrStatus(qrPayment.status)) {
+    addProcessedQrPayment(db, qrPayment, qrPayment.gatewayPayload || {});
+    writeDb(db);
+    return sendJson(res, 200, { qrPayment });
+  }
+
+  if (qrPayment.provider === "bepay" && qrPayment.hasGatewayTransactionId && qrPayment.transactionId) {
+    try {
+      const bepay = createBepayClient();
+      const status = await bepay.getStatus(qrPayment.transactionId);
+      if (Number(status.status) === 30 && !status.bankTransactionId && !status.executedAt) {
+        qrPayment.statusError = status.statusName || "BePay status error";
+        qrPayment.updatedAt = new Date().toISOString();
+        writeDb(db);
+        return sendJson(res, 200, { qrPayment });
+      }
+      qrPayment.status = status.status || qrPayment.status;
+      qrPayment.statusName = status.statusName || qrPayment.statusName;
+      qrPayment.bankTransactionId = status.bankTransactionId || qrPayment.bankTransactionId || "";
+      qrPayment.gatewayStatusPayload = status.raw || {};
+      qrPayment.updatedAt = new Date().toISOString();
+      if (status.paid || isSuccessfulQrStatus(qrPayment.status)) {
+        addProcessedQrPayment(db, qrPayment, status.raw || {});
+      }
+      writeDb(db);
+    } catch (error) {
+      qrPayment.statusError = error.message;
+      qrPayment.updatedAt = new Date().toISOString();
+      writeDb(db);
+    }
+  }
+
+  return sendJson(res, 200, { qrPayment });
+}
+
+async function handleBepayWebhook(req, res) {
+  const db = readDb();
+  const headerName = process.env.BEPAY_WEBHOOK_API_KEY_NAME || "X-API-Key";
+  const expectedSecret = process.env.BEPAY_WEBHOOK_API_KEY_VALUE || "";
+  const providedSecret = req.headers[headerName.toLowerCase()];
+
+  if (expectedSecret && providedSecret !== expectedSecret) {
+    return sendJson(res, 401, { message: "Неверный ключ webhook" });
+  }
+
+  const body = await collectBody(req);
+  const transactionId = body.qr_transaction_id || body.qrTransactionId || body.uuid || body.user_guid || body.userGuid || body.transactionId;
+  if (!transactionId) {
+    return sendJson(res, 400, { message: "Не указан transactionId" });
+  }
+
+  const qrPayment = findQrPayment(db, transactionId);
+  if (!qrPayment) {
+    return sendJson(res, 404, { message: "QR платеж не найден" });
+  }
+
+  qrPayment.status = body.status || body.statusType || qrPayment.status;
+  qrPayment.statusName = body.status_name || body.statusName || qrPayment.statusName;
+  qrPayment.bankTransactionId = body.uuid || body.transaction_id || body.transactionId || qrPayment.bankTransactionId || "";
+  qrPayment.webhookPayload = body;
+  qrPayment.updatedAt = new Date().toISOString();
+
+  if (isSuccessfulQrStatus(qrPayment.status)) {
+    addProcessedQrPayment(db, qrPayment, body);
+  }
+
+  writeDb(db);
+  return sendJson(res, 200, { ok: true });
+}
+
+function buildSession(email, self, env) {
+  const role = email.toLowerCase() === ADMIN_EMAIL ? "admin" : "client";
+  const allowedOrgs = role === "admin" ? [] : extractAllowedOrgs(self, env);
+  return {
+    id: crypto.randomUUID(),
+    role,
+    email,
+    name: self?.name || email,
+    organization: normalizeOrganization(self?.organization),
+    allowedOrgs,
+    createdAt: new Date().toISOString()
+  };
+}
+
+function extractAllowedOrgs(self, env) {
+  const fromEnv = Array.isArray(env?.distributees) ? env.distributees : [];
+  const org = normalizeOrganization(self?.organization);
+  return Array.from(new Set([org?.name, ...fromEnv].filter(Boolean)));
+}
+
+function normalizeOrganization(organization) {
+  if (!organization) return null;
+  if (typeof organization === "string") return { name: organization, displayName: organization };
+  return {
+    name: organization.name || "",
+    displayName: organization.display_name || organization.name || ""
+  };
+}
+
+function publicSession(session) {
+  if (!session) return null;
+  return {
+    role: session.role,
+    email: session.email,
+    name: session.name,
+    organization: session.organization
+  };
+}
+
+function getSession(req) {
+  const cookies = parseCookies(req.headers.cookie || "");
+  const sessionId = cookies.tb_session;
+  if (!sessionId) return null;
+  const memorySession = sessions.get(sessionId);
+  if (memorySession) return memorySession;
+
+  const db = readDb();
+  const storedSession = db.sessions?.[sessionId] || null;
+  if (storedSession) {
+    sessions.set(sessionId, storedSession);
+  }
+  return storedSession;
+}
+
+function parseCookies(cookieHeader) {
+  return Object.fromEntries(cookieHeader.split(";").map(cookie => {
+    const delimiter = cookie.indexOf("=");
+    if (delimiter === -1) return ["", ""];
+    return [cookie.slice(0, delimiter).trim(), decodeURIComponent(cookie.slice(delimiter + 1).trim())];
+  }).filter(([key]) => key));
+}
+
+function logout(req, res) {
+  const cookies = parseCookies(req.headers.cookie || "");
+  if (cookies.tb_session) {
+    sessions.delete(cookies.tb_session);
+    const db = readDb();
+    if (db.sessions?.[cookies.tb_session]) {
+      delete db.sessions[cookies.tb_session];
+      writeDb(db);
+    }
+  }
+  sendJson(res, 200, { ok: true }, {
+    "Set-Cookie": "tb_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+  });
+}
+
+function canManageClient(session, clientId) {
+  return session.role === "admin" || (session.allowedOrgs || []).includes(clientId);
+}
+
+async function handleApi(req, res, url) {
+  if (req.method === "POST" && url.pathname === "/api/payments/bepay/webhook") {
+    return handleBepayWebhook(req, res);
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/auth/login") {
+    return login(req, res);
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/auth/logout") {
+    return logout(req, res);
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/auth/me") {
+    const session = getSession(req);
+    return sendJson(res, 200, { user: session ? publicSession(session) : null });
+  }
+
+  const session = getSession(req);
+  if (!session) {
+    return sendJson(res, 401, { message: "Нужно войти в личный кабинет" });
+  }
+
+  const db = readDb();
+
+  if (req.method === "GET" && url.pathname === "/api/dashboard") {
+    return sendJson(res, 200, await buildDashboard(db, session, {
+      force: url.searchParams.get("refresh") === "1",
+      fast: url.searchParams.get("fast") === "1"
+    }));
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/terminal-stats") {
+    try {
+      const stats = await fetchVendotekTerminalStats(true);
+      return sendJson(res, 200, {
+        terminalStats: {
+          total: stats.total,
+          online: stats.online,
+          error: 0,
+          offlineRecent: stats.offlineRecent,
+          offlineLong: stats.offlineLong,
+          offlineStale: stats.offlineStale
+        },
+        sync: {
+          ok: true,
+          source: "vendotek",
+          message: `Статусы терминалов обновлены: ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}. Vendotek: ${stats.total} терминал(ов).`
+        }
+      });
+    } catch (error) {
+      return sendJson(res, 200, {
+        terminalStats: null,
+        sync: {
+          ok: false,
+          source: "vendotek",
+          message: `Не удалось обновить статусы Vendotek: ${error.message}`
+        }
+      });
+    }
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/terminals") {
+    return sendJson(res, 200, {
+      sync: {
+        ok: true,
+        source: "local",
+        message: "Терминалы загружаются внутри карточки клиента"
+      },
+      terminals: []
+    });
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/vendotek/clients") {
+    if (session.role !== "admin") {
+      return sendJson(res, 403, { message: "Список TMS может открыть только админ" });
+    }
+
+    try {
+      const organizations = await fetchVendotekOrganizations(url.searchParams.get("refresh") === "1");
+      const clients = organizations
+        .filter(org => org.name)
+        .map(org => ({
+          id: org.name,
+          orgCode: org.name,
+          name: org.display_name || org.name,
+          legalName: org.description || ""
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+      return sendJson(res, 200, { clients });
+    } catch (error) {
+      return sendJson(res, 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/payments") {
+    if (session.role !== "admin") {
+      return sendJson(res, 403, { message: "Принимать оплату может только админ" });
+    }
+
+    const body = await collectBody(req);
+    const amount = Number(body.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return sendJson(res, 400, { message: "Укажите корректную сумму оплаты" });
+    }
+
+    const client = ensureLocalClient(db, body.clientId, body.clientName);
+    const payment = {
+      id: `pay-${crypto.randomUUID()}`,
+      period: body.period || getPeriod(),
+      amount,
+      method: body.method || "cash",
+      paidAt: new Date().toISOString(),
+      note: body.note || ""
+    };
+    client.payments.push(payment);
+    writeDb(db);
+
+    return sendJson(res, 201, { payment });
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/clients") {
+    if (session.role !== "admin") {
+      return sendJson(res, 403, { message: "Добавлять клиентов может только админ" });
+    }
+
+    const body = await collectBody(req);
+    try {
+      const organizations = await fetchVendotekOrganizations(false);
+      const client = saveLinkedClient(db, body, organizations);
+      writeDb(db);
+      return sendJson(res, 201, { client });
+    } catch (error) {
+      return sendJson(res, 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "DELETE" && url.pathname.startsWith("/api/clients/")) {
+    if (session.role !== "admin") {
+      return sendJson(res, 403, { message: "Удалять карточки может только админ" });
+    }
+
+    const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace(/\/$/, ""));
+    const deleted = deleteLocalClient(db, clientId);
+    if (!deleted) {
+      return sendJson(res, 404, { message: "Клиент не найден" });
+    }
+    writeDb(db);
+    return sendJson(res, 200, { ok: true, clientId });
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/terminal-documents") {
+    const body = await collectBody(req);
+    if (!canManageClient(session, body.clientId)) {
+      return sendJson(res, 403, { message: "Нет доступа к этому клиенту" });
+    }
+
+    try {
+      const client = await loadClientTerminalsFromVendotek(db, session, body.clientId);
+      const terminal = client.terminals.find(item => item.id === body.terminalId);
+      if (!terminal) {
+        return sendJson(res, 404, { message: "Терминал не найден у выбранного клиента" });
+      }
+      const document = addTerminalDocument(db, body);
+      writeDb(db);
+      return sendJson(res, 201, { document });
+    } catch (error) {
+      return sendJson(res, 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "GET" && url.pathname.startsWith("/api/terminal-documents/") && url.pathname.endsWith("/preview")) {
+    const documentId = decodeURIComponent(url.pathname.replace("/api/terminal-documents/", "").replace("/preview", "").replace(/\/$/, ""));
+    const record = findTerminalDocument(db, documentId);
+    if (!record) {
+      return sendJson(res, 404, { message: "Документ не найден" });
+    }
+    const documentClient = db.clients.find(client => client.id === record.clientId);
+    if (!canManageClient(session, record.clientId) && !canManageClient(session, documentClient?.tms)) {
+      return sendJson(res, 403, { message: "Нет доступа к этому документу" });
+    }
+
+    try {
+      return sendJson(res, 200, await buildDocumentPreview(record.document));
+    } catch (error) {
+      return sendJson(res, 200, {
+        mode: "html",
+        html: renderTextPreview(`Не удалось сформировать предпросмотр: ${error.message}`, record.document.title)
+      });
+    }
+  }
+
+  if (req.method === "POST" && url.pathname.startsWith("/api/clients/") && url.pathname.endsWith("/qr-payment")) {
+    const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace("/qr-payment", "").replace(/\/$/, ""));
+    if (!canManageClient(session, clientId)) {
+      return sendJson(res, 403, { message: "Нет доступа к этому клиенту" });
+    }
+    return createQrPayment(req, res, session, clientId);
+  }
+
+  if (req.method === "GET" && url.pathname.startsWith("/api/qr-payments/") && url.pathname.endsWith("/status")) {
+    const paymentId = decodeURIComponent(url.pathname.replace("/api/qr-payments/", "").replace("/status", "").replace(/\/$/, ""));
+    return checkQrPaymentStatus(req, res, session, paymentId);
+  }
+
+  if (req.method === "GET" && url.pathname.startsWith("/api/clients/") && url.pathname.endsWith("/terminals")) {
+    const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace("/terminals", "").replace(/\/$/, ""));
+    try {
+      const client = await loadClientTerminalsFromVendotek(db, session, clientId, {
+        force: url.searchParams.get("refresh") === "1"
+      });
+      writeDb(db);
+      return sendJson(res, 200, { client, terminals: client.terminals });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "GET" && url.pathname.startsWith("/api/clients/") && url.pathname.endsWith("/transactions")) {
+    const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace("/transactions", "").replace(/\/$/, ""));
+    try {
+      const range = parseDateRange(url);
+      const synced = await syncClientTransactionsFromVendotek(db, session, clientId, {
+        force: url.searchParams.get("refresh") === "1",
+        full: url.searchParams.get("full") === "1"
+      });
+      const transactions = filterTransactionsByDate(synced.transactions, range);
+      writeDb(db);
+      return sendJson(res, 200, {
+        transactions,
+        sync: synced.sync,
+        report: buildTransactionReport(transactions, range)
+      });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "GET" && url.pathname.startsWith("/api/clients/") && url.pathname.endsWith("/report")) {
+    const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace("/report", "").replace(/\/$/, ""));
+    try {
+      const range = parseDateRange(url);
+      const synced = await syncClientTransactionsFromVendotek(db, session, clientId, {
+        force: url.searchParams.get("refresh") === "1",
+        full: url.searchParams.get("full") === "1"
+      });
+      const transactions = filterTransactionsByDate(synced.transactions, range);
+      writeDb(db);
+      return sendJson(res, 200, {
+        transactions,
+        sync: synced.sync,
+        report: buildTransactionReport(transactions, range)
+      });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "PATCH" && url.pathname.startsWith("/api/clients/") && !url.pathname.includes("/terminals/") && url.pathname.endsWith("/billing-mode")) {
+    const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace("/billing-mode", "").replace(/\/$/, ""));
+    if (session.role !== "admin" && !canManageClient(session, clientId)) {
+      return sendJson(res, 403, { message: "Нет доступа к этому клиенту" });
+    }
+
+    const body = await collectBody(req);
+    try {
+      const mode = setClientBillingMode(db, clientId, body.mode);
+      ensureLocalClient(db, clientId, body.clientName).billingMode = mode;
+      writeDb(db);
+      return sendJson(res, 200, { clientId, mode, rate: BILLING_MODES[mode].price });
+    } catch (error) {
+      return sendJson(res, 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "PATCH" && url.pathname.startsWith("/api/clients/") && url.pathname.includes("/terminals/") && url.pathname.endsWith("/billing-mode")) {
+    const match = url.pathname.match(/^\/api\/clients\/([^/]+)\/terminals\/([^/]+)\/billing-mode$/);
+    if (!match) {
+      return sendJson(res, 404, { message: "Маршрут API не найден" });
+    }
+    const clientId = decodeURIComponent(match[1]);
+    const terminalId = decodeURIComponent(match[2]);
+    const localClient = db.clients.find(client => client.id === clientId);
+    if (!localClient) {
+      return sendJson(res, 404, { message: "Клиент не найден" });
+    }
+    if (session.role !== "admin" && !canManageClient(session, clientId) && !canManageClient(session, localClient.tms)) {
+      return sendJson(res, 403, { message: "Нет доступа к этому клиенту" });
+    }
+
+    const body = await collectBody(req);
+    const mode = body.mode;
+    if (!BILLING_MODES[mode]) {
+      return sendJson(res, 400, { message: "Неизвестный тип обслуживания" });
+    }
+
+    db.terminalBillingModes[getTerminalBillingKey(clientId, terminalId)] = mode;
+    writeDb(db);
+    return sendJson(res, 200, {
+      clientId,
+      terminalId,
+      mode,
+      label: BILLING_MODES[mode].label,
+      rate: BILLING_MODES[mode].price
+    });
+  }
+
+  return sendJson(res, 404, { message: "Маршрут API не найден" });
+}
+
+function serveStatic(req, res, url) {
+  if (url.pathname === "/favicon.ico") {
+    res.writeHead(204, { "Cache-Control": "public, max-age=86400" });
+    return res.end();
+  }
+
+  const requestedPath = url.pathname === "/" ? "/index.html" : url.pathname;
+  const filePath = path.normalize(path.join(PUBLIC_DIR, requestedPath));
+
+  if (!filePath.startsWith(PUBLIC_DIR)) {
+    res.writeHead(403);
+    return res.end("Forbidden");
+  }
+
+  fs.readFile(filePath, (error, content) => {
+    if (error) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      return res.end("Файл не найден");
+    }
+
+    const extension = path.extname(filePath);
+    res.writeHead(200, {
+      "Content-Type": mimeTypes[extension] || "application/octet-stream",
+      "Cache-Control": "no-store"
+    });
+    res.end(content);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host}`);
+
+  try {
+    if (url.pathname.startsWith("/api/")) {
+      await handleApi(req, res, url);
+      return;
+    }
+    serveStatic(req, res, url);
+  } catch (error) {
+    sendJson(res, 500, { message: error.message || "Ошибка сервера" });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log(`Terminal billing service: http://localhost:${PORT}`);
+});

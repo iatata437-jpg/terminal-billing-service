@@ -1,0 +1,21 @@
+{
+  "name": "terminal-billing-service",
+  "version": "1.0.0",
+  "description": "Client terminal billing and status dashboard",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "terminals",
+    "billing",
+    "dashboard"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "adm-zip": "^0.5.17",
+    "mammoth": "^1.12.0",
+    "xlsx": "^0.18.5"
+  }
+}
