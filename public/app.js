@@ -11,6 +11,7 @@ let activeViewerClientId = null;
 let activeViewerTerminalId = null;
 const TERMINAL_STATUS_REFRESH_MS = 10000;
 const CLIENT_TERMINAL_VISIBLE_DAYS = 14;
+const API_PREFIX = window.location.pathname.startsWith("/terminal/") ? "/terminal" : "";
 
 const statusLabels = {
   online: "\u0412 \u0441\u0435\u0442\u0438",
@@ -67,7 +68,8 @@ const transactionStatusClasses = {
 };
 
 async function requestJson(url, options = {}) {
-  const response = await fetch(url, {
+  const requestUrl = url.startsWith("/") ? `${API_PREFIX}${url}` : url;
+  const response = await fetch(requestUrl, {
     headers: { "Content-Type": "application/json" },
     ...options
   });
