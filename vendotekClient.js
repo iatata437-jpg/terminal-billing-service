@@ -251,12 +251,13 @@ function normalizeStatus(unit) {
   const statuses = flattenModules(unit.modules || [])
     .map(module => String(module.status || "").toLowerCase())
     .filter(Boolean);
-  if (statuses.some(status => ["fatal", "error", "warning"].includes(status))) return "offline_long";
 
   const offlineMs = getOfflineMs(unit.last_seen_at);
   const dayMs = 24 * 60 * 60 * 1000;
   const monthMs = 30 * dayMs;
-  if (offlineMs <= getOnlineGraceMs()) return "online";
+  const isOnline = offlineMs <= getOnlineGraceMs();
+  const hasError = statuses.some(status => ["fatal", "error", "warning"].includes(status));
+  if (isOnline) return hasError ? "error" : "online";
   if (offlineMs >= monthMs) return "offline_stale";
   if (offlineMs > dayMs) return "offline_long";
   return "offline_recent";

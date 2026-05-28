@@ -398,9 +398,9 @@ async function fetchVendotekTerminalStats(force = false) {
   return {
     total: terminals.length,
     online: counts.online || 0,
-    error: 0,
+    error: counts.error || 0,
     offlineRecent: counts.offline_recent || 0,
-    offlineLong: (counts.offline_long || 0) + (counts.error || 0),
+    offlineLong: counts.offline_long || 0,
     offlineStale: counts.offline_stale || 0,
     sync: loaded.sync
   };
@@ -1237,7 +1237,7 @@ async function handleApi(req, res, url) {
         terminalStats: {
           total: stats.total,
           online: stats.online,
-          error: 0,
+          error: stats.error,
           offlineRecent: stats.offlineRecent,
           offlineLong: stats.offlineLong,
           offlineStale: stats.offlineStale
