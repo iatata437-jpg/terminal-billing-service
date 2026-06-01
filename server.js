@@ -440,6 +440,8 @@ function buildLocalClients(db, session) {
     city: client.city || "",
     terminals: [],
     terminalCount: Number(client.terminalCount || 0),
+    serviceStopped: Boolean(client.serviceStopped),
+    serviceStoppedAt: client.serviceStoppedAt || "",
     requiredAmount: knownRequiredAmount + unknownTerminalCount * BILLING_MODES[DEFAULT_BILLING_MODE].price,
     rentalTerminals: terminalModes.filter(mode => mode === "rental").length + unknownTerminalCount,
     serviceTerminals: terminalModes.filter(mode => mode === "service").length,
