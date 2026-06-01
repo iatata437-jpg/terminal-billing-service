@@ -85,6 +85,7 @@ function normalizeDb(db) {
   db.terminalCustomRates ||= {};
   db.qrPayments ||= [];
   db.terminalDocuments ||= {};
+  db.terminalPaymentCommands ||= [];
   db.vendotekTransactions ||= {};
   db.vendotekTransactionSync ||= {};
   db.sessions ||= {};
@@ -926,6 +927,39 @@ async function syncClientTransactionsFromVendotek(db, session, clientId, options
   };
 }
 
+async function disableTerminalPaymentsInVendotek(db, session, clientId, terminalId) {
+  if (session.role !== "admin") {
+    const error = new Error("Отключать платежный терминал может только админ");
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const client = await loadClientTerminalsFromVendotek(db, session, clientId, { force: true });
+  const terminal = client.terminals.find(item => item.id === terminalId || item.unitId === terminalId || item.serialNumber === terminalId);
+  if (!terminal) {
+    const error = new Error("Терминал не найден у выбранного клиента");
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const unitId = terminal.unitId || terminal.id;
+  const vendotek = createVendotekClient();
+  const result = await vendotek.disableUnitPayments(unitId);
+  const command = {
+    id: `disable-payments-${crypto.randomUUID()}`,
+    clientId,
+    clientName: client.name,
+    terminalId: terminal.id,
+    unitId,
+    type: "disable-payments",
+    vendotekTask: result || {},
+    createdAt: new Date().toISOString(),
+    createdBy: session.email
+  };
+  db.terminalPaymentCommands.push(command);
+  return { command, terminal, client };
+}
+
 function filterTransactionsByDate(transactions, range) {
   return transactions.filter(transaction => {
     const time = Date.parse(transaction.occurredAt || "");
@@ -1619,6 +1653,27 @@ async function handleApi(req, res, url) {
         transactions,
         sync: synced.sync,
         report: buildTransactionReport(transactions, range)
+      });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "POST" && url.pathname.startsWith("/api/clients/") && url.pathname.includes("/terminals/") && url.pathname.endsWith("/disable-payments")) {
+    const match = url.pathname.match(/^\/api\/clients\/([^/]+)\/terminals\/([^/]+)\/disable-payments$/);
+    if (!match) {
+      return sendJson(res, 404, { message: "Маршрут API не найден" });
+    }
+    const clientId = decodeURIComponent(match[1]);
+    const terminalId = decodeURIComponent(match[2]);
+
+    try {
+      const result = await disableTerminalPaymentsInVendotek(db, session, clientId, terminalId);
+      writeDb(db);
+      return sendJson(res, 201, {
+        ok: true,
+        message: "Задача отключения платежей отправлена в Vendotek",
+        command: result.command
       });
     } catch (error) {
       return sendJson(res, error.statusCode || 400, { message: error.message });

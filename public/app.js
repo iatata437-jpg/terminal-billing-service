@@ -686,6 +686,7 @@ function renderClientTerminal(client, terminal) {
         <div class="document-actions">
           <button type="button" class="ghost" data-view-docs="${escapeAttr(terminal.id)}" data-client-id="${escapeAttr(client.id)}">Просмотр документов</button>
           <button type="button" data-add-doc="${escapeAttr(terminal.id)}" data-client-id="${escapeAttr(client.id)}">Добавить документ</button>
+          ${currentUser?.role === "admin" ? `<button type="button" class="ghost danger-button terminal-disable-payments" data-disable-terminal-payments="${escapeAttr(terminal.id)}" data-client-id="${escapeAttr(client.id)}" data-terminal-name="${escapeAttr(terminal.unitId || terminal.id)}">Отключить платежный терминал</button>` : ""}
         </div>
       </div>
     </article>
@@ -1236,6 +1237,22 @@ function confirmServiceStatusChange(clientName, stopped) {
   });
 }
 
+function confirmTerminalPaymentDisable(terminalName) {
+  const dialog = document.querySelector("#serviceStatusDialog");
+  const icon = document.querySelector("#serviceStatusIcon");
+  document.querySelector("#serviceStatusTitle").textContent = "\u041e\u0442\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u043f\u043b\u0430\u0442\u0435\u0436\u0438 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u0430";
+  document.querySelector("#serviceStatusText").textContent =
+    `\u041d\u0430 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u0435 ${terminalName} \u0432 Vendotek \u0431\u0443\u0434\u0435\u0442 \u0441\u043e\u0437\u0434\u0430\u043d\u0430 \u0437\u0430\u0434\u0430\u0447\u0430 "\u041e\u0442\u043a\u043b\u044e\u0447\u0438\u0442\u044c \u043f\u043b\u0430\u0442\u0435\u0436\u0438 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u0430".`;
+  icon.textContent = "!";
+  icon.classList.remove("is-restore");
+  dialog.classList.remove("is-restore");
+
+  return new Promise(resolve => {
+    serviceStatusDialogResolve = resolve;
+    dialog.showModal();
+  });
+}
+
 function closeServiceStatusDialog(confirmed) {
   const dialog = document.querySelector("#serviceStatusDialog");
   if (dialog.open) dialog.close();
@@ -1472,6 +1489,32 @@ async function updateTerminalCustomRate(clientId, terminalId) {
   renderClientBillingViews(client);
 }
 
+async function disableTerminalPayments(clientId, terminalId, terminalName) {
+  const confirmed = await confirmTerminalPaymentDisable(terminalName);
+  if (!confirmed) return;
+
+  const button = document.querySelector(`[data-disable-terminal-payments="${CSS.escape(terminalId)}"][data-client-id="${CSS.escape(clientId)}"]`);
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Отправляем в TMS...";
+  }
+
+  try {
+    const payload = await requestJson(`/api/clients/${encodeURIComponent(clientId)}/terminals/${encodeURIComponent(terminalId)}/disable-payments`, {
+      method: "POST",
+      body: JSON.stringify({})
+    });
+    if (button) button.textContent = "Задача отправлена";
+    window.alert(payload.message || "Задача отключения платежей отправлена в Vendotek");
+  } catch (error) {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Отключить платежный терминал";
+    }
+    window.alert(error.message);
+  }
+}
+
 function renderClientBillingViews(client) {
   recalculateClientBilling(client);
   renderClientProfile(client);
@@ -1621,6 +1664,16 @@ document.addEventListener("click", event => {
     updateTerminalCustomRate(
       terminalCustomRateButton.dataset.clientId,
       terminalCustomRateButton.dataset.terminalCustomRate
+    );
+    return;
+  }
+
+  const disableTerminalPaymentsButton = event.target.closest("[data-disable-terminal-payments]");
+  if (disableTerminalPaymentsButton) {
+    disableTerminalPayments(
+      disableTerminalPaymentsButton.dataset.clientId,
+      disableTerminalPaymentsButton.dataset.disableTerminalPayments,
+      disableTerminalPaymentsButton.dataset.terminalName
     );
     return;
   }

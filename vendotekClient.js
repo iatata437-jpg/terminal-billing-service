@@ -36,6 +36,23 @@ class VendotekClient {
     return this.apiGet(`/api/v1/org/${encodeURIComponent(orgName)}/vend/?min-id=${encodeURIComponent(minId)}&restarted=${restarted}`);
   }
 
+  async createUnitTask(unitId, task) {
+    await this.login();
+    return this.sessionPostJson(`/api/unit/${encodeURIComponent(unitId)}/task`, task);
+  }
+
+  async disableUnitPayments(unitId) {
+    return this.createUnitTask(unitId, {
+      type: "stop-card-acceptance",
+      schedule: [
+        {
+          from: "1970-01-01T00:00:00",
+          to: "2038-01-01T00:00:00"
+        }
+      ]
+    });
+  }
+
   async ensureAuth() {
     if (this.apiKey) return;
     if (!this.email || !this.password) {
@@ -149,6 +166,21 @@ class VendotekClient {
 
     return this.requestJson(path, {
       headers
+    });
+  }
+
+  async apiPost(path, body) {
+    const headers = this.apiKey
+      ? { Authorization: `Bearer ${this.apiKey}` }
+      : this.sessionHeaders();
+
+    return this.requestJson(path, {
+      method: "POST",
+      headers: {
+        ...headers,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(body)
     });
   }
 

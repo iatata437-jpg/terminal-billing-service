@@ -775,6 +775,10 @@ tr:last-child td {
   min-height: 38px;
 }
 
+.terminal-disable-payments {
+  grid-column: 1 / -1;
+}
+
 .document-viewer-modal {
   width: min(980px, calc(100vw - 28px));
 }
