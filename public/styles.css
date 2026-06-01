@@ -488,19 +488,6 @@ tr:last-child td {
   background: #111827;
 }
 
-.service-stop-pending td {
-  animation: serviceStopGlow 0.9s ease-in-out infinite alternate;
-}
-
-@keyframes serviceStopGlow {
-  from {
-    background: #f8fafc;
-  }
-  to {
-    background: #d1d5db;
-  }
-}
-
 .client-meta {
   display: block;
   color: var(--muted);

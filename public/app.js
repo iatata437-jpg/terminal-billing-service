@@ -1218,18 +1218,41 @@ function confirmServiceStatusChange(clientName, stopped) {
 function closeServiceStatusDialog(confirmed) {
   const dialog = document.querySelector("#serviceStatusDialog");
   if (dialog.open) dialog.close();
-  if (!confirmed) {
-    document.querySelectorAll(".service-stop-pending").forEach(row => row.classList.remove("service-stop-pending"));
-  }
   if (serviceStatusDialogResolve) {
     serviceStatusDialogResolve(Boolean(confirmed));
     serviceStatusDialogResolve = null;
   }
 }
 
+function applyLocalServiceStatus(clientId, stopped) {
+  const client = dashboard.clients.find(item => item.id === clientId);
+  if (!client) return;
+
+  client.serviceStopped = stopped;
+  client.serviceStoppedAt = stopped ? new Date().toISOString() : "";
+  if (stopped) {
+    client.requiredAmount = 0;
+    client.paidAmount = 0;
+    client.balance = 0;
+    client.rentalTerminals = 0;
+    client.serviceTerminals = 0;
+    client.isPaid = true;
+  } else {
+    recalculateClientBilling(client);
+  }
+
+  recalculateStats();
+  renderDashboard();
+  renderClients();
+  renderStoppedClients();
+}
+
 async function updateClientServiceStatus(clientId, clientName, stopped) {
   const confirmed = await confirmServiceStatusChange(clientName, stopped);
   if (!confirmed) return;
+
+  applyLocalServiceStatus(clientId, stopped);
+  showView(stopped ? "stoppedClientsView" : "clientsView");
 
   try {
     await requestJson(`/api/clients/${encodeURIComponent(clientId)}/service-status`, {
@@ -1237,7 +1260,7 @@ async function updateClientServiceStatus(clientId, clientName, stopped) {
       body: JSON.stringify({ stopped })
     });
   } catch (error) {
-    document.querySelectorAll(".service-stop-pending").forEach(row => row.classList.remove("service-stop-pending"));
+    await loadData(true);
     window.alert(error.message);
     return;
   }
@@ -1549,7 +1572,6 @@ document.addEventListener("click", event => {
 
   const serviceStopButton = event.target.closest("[data-service-stop]");
   if (serviceStopButton) {
-    serviceStopButton.closest("tr")?.classList.add("service-stop-pending");
     updateClientServiceStatus(serviceStopButton.dataset.serviceStop, serviceStopButton.dataset.clientName, true);
     return;
   }
