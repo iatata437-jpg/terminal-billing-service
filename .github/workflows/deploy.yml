@@ -36,6 +36,7 @@ jobs:
             --exclude='.env' \
             --exclude='data/*.json' \
             --exclude='*.log' \
+            --exclude='release.tar.gz' \
             --exclude='screenshot.png' \
             -czf release.tar.gz .
 
