@@ -16,6 +16,8 @@ const PUBLIC_DIR = path.join(ROOT, "public");
 const DB_PATH = path.join(ROOT, "data", "db.json");
 const CACHE_TTL_MS = Number(process.env.VENDOTEK_CACHE_TTL_MS || 5 * 60 * 1000);
 const ADMIN_EMAIL = (process.env.VENDOTEK_EMAIL || "").toLowerCase();
+const BEPAY_QR_STATUS_POLL_MS = Number(process.env.BEPAY_QR_STATUS_POLL_MS || 10_000);
+const BEPAY_QR_STATUS_LOOKBACK_MS = Number(process.env.BEPAY_QR_STATUS_LOOKBACK_MS || 24 * 60 * 60 * 1000);
 
 const BILLING_MODES = {
   rental: { label: "Аренда", price: 1200 },
@@ -926,7 +928,36 @@ function findQrPayment(db, transactionId) {
 }
 
 function isSuccessfulQrStatus(status) {
-  return status === 50 || status === "50" || status === "Success" || status === "SUCCESS" || status === "PROCESSED";
+  const normalized = String(status || "").toLowerCase();
+  return status === 50
+    || normalized === "50"
+    || normalized === "success"
+    || normalized === "paid"
+    || normalized === "processed"
+    || normalized === "approved";
+}
+
+function applyQrPaymentStatus(db, qrPayment, statusPayload = {}) {
+  const nextStatus = statusPayload.status ?? statusPayload.statusType ?? qrPayment.status;
+  const nextStatusName = statusPayload.status_name || statusPayload.statusName || statusPayload.statusNameText || qrPayment.statusName;
+
+  qrPayment.status = nextStatus;
+  qrPayment.statusName = nextStatusName;
+  qrPayment.bankTransactionId = statusPayload.bank_transaction_id
+    || statusPayload.bankTransactionId
+    || statusPayload.transaction_id
+    || statusPayload.transactionId
+    || statusPayload.uuid
+    || qrPayment.bankTransactionId
+    || "";
+  qrPayment.gatewayStatusPayload = statusPayload;
+  qrPayment.updatedAt = new Date().toISOString();
+
+  if (isSuccessfulQrStatus(qrPayment.status) || isSuccessfulQrStatus(qrPayment.statusName)) {
+    addProcessedQrPayment(db, qrPayment, statusPayload);
+  }
+
+  return qrPayment;
 }
 
 function addProcessedQrPayment(db, qrPayment, webhookPayload = {}) {
@@ -1063,14 +1094,12 @@ async function checkQrPaymentStatus(req, res, session, paymentId) {
         writeDb(db);
         return sendJson(res, 200, { qrPayment });
       }
-      qrPayment.status = status.status || qrPayment.status;
-      qrPayment.statusName = status.statusName || qrPayment.statusName;
-      qrPayment.bankTransactionId = status.bankTransactionId || qrPayment.bankTransactionId || "";
-      qrPayment.gatewayStatusPayload = status.raw || {};
-      qrPayment.updatedAt = new Date().toISOString();
-      if (status.paid || isSuccessfulQrStatus(qrPayment.status)) {
-        addProcessedQrPayment(db, qrPayment, status.raw || {});
-      }
+      applyQrPaymentStatus(db, qrPayment, {
+        ...(status.raw || {}),
+        status: status.status || qrPayment.status,
+        statusName: status.statusName || qrPayment.statusName,
+        bankTransactionId: status.bankTransactionId || qrPayment.bankTransactionId || ""
+      });
       writeDb(db);
     } catch (error) {
       qrPayment.statusError = error.message;
@@ -1103,18 +1132,63 @@ async function handleBepayWebhook(req, res) {
     return sendJson(res, 404, { message: "QR платеж не найден" });
   }
 
-  qrPayment.status = body.status || body.statusType || qrPayment.status;
-  qrPayment.statusName = body.status_name || body.statusName || qrPayment.statusName;
-  qrPayment.bankTransactionId = body.uuid || body.transaction_id || body.transactionId || qrPayment.bankTransactionId || "";
   qrPayment.webhookPayload = body;
-  qrPayment.updatedAt = new Date().toISOString();
-
-  if (isSuccessfulQrStatus(qrPayment.status)) {
-    addProcessedQrPayment(db, qrPayment, body);
-  }
+  applyQrPaymentStatus(db, qrPayment, body);
 
   writeDb(db);
   return sendJson(res, 200, { ok: true });
+}
+
+let qrStatusRefreshInFlight = false;
+
+async function refreshPendingQrPayments() {
+  if (qrStatusRefreshInFlight) return;
+  qrStatusRefreshInFlight = true;
+
+  try {
+    const db = readDb();
+    const cutoff = Date.now() - BEPAY_QR_STATUS_LOOKBACK_MS;
+    const pendingPayments = db.qrPayments.filter(payment => {
+      if (payment.provider !== "bepay") return false;
+      if (!payment.hasGatewayTransactionId || !payment.transactionId) return false;
+      if (isSuccessfulQrStatus(payment.status) || isSuccessfulQrStatus(payment.statusName)) return false;
+      const createdAt = new Date(payment.createdAt || 0).getTime();
+      return Number.isFinite(createdAt) && createdAt >= cutoff;
+    });
+
+    if (!pendingPayments.length) return;
+
+    const bepay = createBepayClient();
+    let changed = false;
+    for (const qrPayment of pendingPayments) {
+      try {
+        const status = await bepay.getStatus(qrPayment.transactionId);
+        applyQrPaymentStatus(db, qrPayment, {
+          ...(status.raw || {}),
+          status: status.status || qrPayment.status,
+          statusName: status.statusName || qrPayment.statusName,
+          bankTransactionId: status.bankTransactionId || qrPayment.bankTransactionId || ""
+        });
+        qrPayment.statusError = "";
+        changed = true;
+      } catch (error) {
+        qrPayment.statusError = error.message;
+        qrPayment.updatedAt = new Date().toISOString();
+        changed = true;
+      }
+    }
+
+    if (changed) writeDb(db);
+  } catch (error) {
+    console.error(`BePay status refresh failed: ${error.message}`);
+  } finally {
+    qrStatusRefreshInFlight = false;
+  }
+}
+
+function startQrStatusPolling() {
+  if (!BEPAY_QR_STATUS_POLL_MS || BEPAY_QR_STATUS_POLL_MS < 1000) return;
+  setInterval(refreshPendingQrPayments, BEPAY_QR_STATUS_POLL_MS).unref();
 }
 
 function buildSession(email, self, env) {
@@ -1553,4 +1627,5 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`Terminal billing service: http://localhost:${PORT}`);
+  startQrStatusPolling();
 });
