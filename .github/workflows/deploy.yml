@@ -29,6 +29,7 @@ jobs:
 
       - name: Build release archive
         run: |
+          rm -f /tmp/terminal-billing-release.tar.gz release.tar.gz
           tar \
             --exclude='.git' \
             --exclude='.github' \
@@ -38,7 +39,8 @@ jobs:
             --exclude='*.log' \
             --exclude='release.tar.gz' \
             --exclude='screenshot.png' \
-            -czf release.tar.gz .
+            -czf /tmp/terminal-billing-release.tar.gz .
+          mv /tmp/terminal-billing-release.tar.gz release.tar.gz
 
       - name: Upload release to server
         uses: appleboy/scp-action@v0.1.7
