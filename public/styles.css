@@ -450,6 +450,40 @@ tr:last-child td {
   line-height: 1.35;
 }
 
+.stopped-clients-wrap {
+  border-color: #1f2937;
+  background: #111827;
+}
+
+.stopped-client-row {
+  background: #2f3540;
+  color: #f8fafc;
+  box-shadow: inset 5px 0 0 #111827, 0 0 0 1px rgba(148, 163, 184, 0.28), 0 0 18px rgba(15, 23, 42, 0.22);
+}
+
+.clickable-row.stopped-client-row:hover td {
+  background: #232a35;
+}
+
+.stopped-client-row td {
+  border-bottom-color: #4b5563;
+}
+
+.stopped-client-row .client-name,
+.stopped-client-row .client-meta,
+.stopped-client-row strong {
+  color: #f8fafc;
+}
+
+.stopped-client-row .client-meta {
+  color: #cbd5e1;
+}
+
+.badge.stopped-dark {
+  color: #f8fafc;
+  background: #111827;
+}
+
 .client-meta {
   display: block;
   color: var(--muted);

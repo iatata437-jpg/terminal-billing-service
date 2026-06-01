@@ -159,6 +159,7 @@ async function loadData(force = false, fast = false) {
   );
   renderDashboard();
   renderClients();
+  renderStoppedClients();
   renderTerminals();
   showClientStartView();
 }
@@ -383,7 +384,7 @@ function hideChartTooltip() {
 
 function renderClients() {
   const query = document.querySelector("#clientSearch").value.trim().toLowerCase();
-  const clients = dashboard.clients.filter(client => {
+  const clients = dashboard.clients.filter(client => !client.serviceStopped).filter(client => {
     const haystack = `${client.name} ${client.inn || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
     return haystack.includes(query);
   });
@@ -432,9 +433,61 @@ function renderClients() {
   }).join("");
 }
 
+function renderStoppedClients() {
+  const table = document.querySelector("#stoppedClientsTable");
+  const search = document.querySelector("#stoppedClientSearch");
+  if (!table || !search) return;
+
+  const query = search.value.trim().toLowerCase();
+  const clients = dashboard.clients.filter(client => client.serviceStopped).filter(client => {
+    const haystack = `${client.name} ${client.inn || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
+    return haystack.includes(query);
+  });
+
+  if (!clients.length) {
+    table.innerHTML = `
+      <tr>
+        <td colspan="7">
+          <div class="empty-state">Снятых клиентов нет</div>
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  table.innerHTML = clients.map(client => {
+    const meta = [
+      client.inn ? `ИНН ${client.inn}` : "",
+      client.tms ? `TMS ${client.tms}` : client.orgCode,
+      client.legalName,
+      client.city,
+      client.serviceStoppedAt ? `Снят: ${formatDate(client.serviceStoppedAt)}` : ""
+    ].filter(Boolean).join(" · ");
+
+    return `
+      <tr class="clickable-row stopped-client-row" data-client-row="${escapeAttr(client.id)}">
+        <td>
+          <span class="client-name">${escapeHtml(client.name)}</span>
+          <span class="client-meta">${escapeHtml(meta || "Снят с обслуживания")}</span>
+        </td>
+        <td>${client.terminalCount}</td>
+        <td>${renderModeCell(client)}</td>
+        <td>${formatMoney(client.requiredAmount)}</td>
+        <td>${formatMoney(client.paidAmount)}</td>
+        <td><span class="badge stopped-dark">Снят с обслуживания</span></td>
+        <td>${renderActions(client)}</td>
+      </tr>
+    `;
+  }).join("");
+}
+
 function showView(viewId) {
   document.querySelectorAll(".view").forEach(item => item.classList.remove("active"));
   document.querySelector(`#${viewId}`).classList.add("active");
+  const navView = viewId.replace(/View$/, "");
+  document.querySelectorAll(".nav-button").forEach(button => {
+    button.classList.toggle("active", button.dataset.view === navView);
+  });
 }
 
 function setDefaultTransactionDates() {
@@ -560,6 +613,7 @@ async function openClientDetail(clientId) {
     recalculateStats();
     renderDashboard();
     renderClients();
+    renderStoppedClients();
   } catch (error) {
     document.querySelector("#clientTerminalList").innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
   }
@@ -593,6 +647,7 @@ async function refreshActiveClientTerminals() {
     recalculateStats();
     renderDashboard();
     renderClients();
+    renderStoppedClients();
   } catch {
     // Автообновление не должно перекрывать карточку ошибкой, если Vendotek кратко не ответил.
   } finally {
@@ -1152,11 +1207,9 @@ async function updateClientServiceStatus(clientId, clientName, stopped) {
     body: JSON.stringify({ stopped })
   });
 
-  if (activeClientId === clientId) {
-    await openClientDetail(clientId);
-    return;
-  }
+  if (activeClientId === clientId) activeClientId = null;
   await loadData(true);
+  showView(stopped ? "stoppedClientsView" : "clientsView");
 }
 
 async function openQrPayment(clientId) {
@@ -1318,6 +1371,7 @@ async function updateTerminalBillingMode(clientId, terminalId, mode) {
   recalculateStats();
   renderDashboard();
   renderClients();
+  renderStoppedClients();
 }
 
 function recalculateClientBilling(client) {
@@ -1374,6 +1428,7 @@ document.querySelectorAll(".nav-button").forEach(button => {
 });
 
 document.querySelector("#clientSearch").addEventListener("input", renderClients);
+document.querySelector("#stoppedClientSearch").addEventListener("input", renderStoppedClients);
 document.querySelector("#statusFilter").addEventListener("change", renderTerminals);
 document.querySelectorAll("[data-client-tab]").forEach(button => {
   button.addEventListener("click", () => showClientTab(button.dataset.clientTab));

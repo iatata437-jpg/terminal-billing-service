@@ -36,6 +36,7 @@
         </div>
       </div>
       <button class="nav-button active" data-view="clients">Клиенты и оплаты</button>
+      <button class="nav-button admin-only" data-view="stoppedClients">Снятые клиенты</button>
       <button class="nav-button" data-view="terminals">Статусы терминалов</button>
     </aside>
 
@@ -79,6 +80,31 @@
               </tr>
             </thead>
             <tbody id="clientsTable"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="view" id="stoppedClientsView">
+        <div class="section-head">
+          <h2>Снятые клиенты</h2>
+          <div class="section-actions">
+            <input id="stoppedClientSearch" type="search" placeholder="Поиск по снятым клиентам" />
+          </div>
+        </div>
+        <div class="table-wrap stopped-clients-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Клиент</th>
+                <th>Терминалы</th>
+                <th>Тип</th>
+                <th>К оплате</th>
+                <th>Оплачено</th>
+                <th>Статус</th>
+                <th>Действие</th>
+              </tr>
+            </thead>
+            <tbody id="stoppedClientsTable"></tbody>
           </table>
         </div>
       </section>
