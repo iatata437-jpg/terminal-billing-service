@@ -1133,7 +1133,25 @@ async function handleBepayWebhook(req, res) {
   }
 
   qrPayment.webhookPayload = body;
-  applyQrPaymentStatus(db, qrPayment, body);
+  if (qrPayment.provider === "bepay" && qrPayment.hasGatewayTransactionId && qrPayment.transactionId) {
+    try {
+      const bepay = createBepayClient();
+      const status = await bepay.getStatus(qrPayment.transactionId);
+      applyQrPaymentStatus(db, qrPayment, {
+        ...body,
+        ...(status.raw || {}),
+        status: status.status || body.status || body.statusType || qrPayment.status,
+        statusName: status.statusName || body.status_name || body.statusName || qrPayment.statusName,
+        bankTransactionId: status.bankTransactionId || body.transaction_id || body.transactionId || qrPayment.bankTransactionId || ""
+      });
+      qrPayment.statusError = "";
+    } catch (error) {
+      qrPayment.statusError = `Webhook received, BePay verification failed: ${error.message}`;
+      qrPayment.updatedAt = new Date().toISOString();
+    }
+  } else {
+    applyQrPaymentStatus(db, qrPayment, body);
+  }
 
   writeDb(db);
   return sendJson(res, 200, { ok: true });
