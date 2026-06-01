@@ -402,8 +402,10 @@ function renderClients() {
   }
 
   document.querySelector("#clientsTable").innerHTML = clients.map(client => {
-    const statusClass = client.isPaid ? "ok" : "danger";
-    const statusText = client.isPaid ? "Оплачено" : `Долг ${formatMoney(client.balance)}`;
+    const statusClass = client.serviceStopped ? "muted" : (client.isPaid ? "ok" : "danger");
+    const statusText = client.serviceStopped
+      ? "Снят с обслуживания"
+      : (client.isPaid ? "Оплачено" : `Долг ${formatMoney(client.balance)}`);
     const meta = [
       client.inn ? `ИНН ${client.inn}` : "",
       client.tms ? `TMS ${client.tms}` : client.orgCode,
@@ -478,8 +480,10 @@ function renderClientProfile(client) {
   const profile = document.querySelector("#clientProfileCard");
   if (!profile) return;
 
-  const statusClass = client.isPaid ? "ok" : "danger";
-  const statusText = client.isPaid ? "Оплачено" : `Долг ${formatMoney(client.balance)}`;
+  const statusClass = client.serviceStopped ? "muted" : (client.isPaid ? "ok" : "danger");
+  const statusText = client.serviceStopped
+    ? "Снят с обслуживания"
+    : (client.isPaid ? "Оплачено" : `Долг ${formatMoney(client.balance)}`);
   const vendotekName = client.vendotekName || client.tms || client.orgCode || "Не привязан";
   profile.innerHTML = `
     <div class="client-profile-main">
@@ -808,19 +812,31 @@ function renderTerminalModeCell(client, terminal) {
 }
 
 function renderActions(client) {
-  const qrButton = client.balance > 0
+  const qrButton = !client.serviceStopped && client.balance > 0
     ? `<button data-qr="${escapeAttr(client.id)}">\u041e\u043f\u043b\u0430\u0442\u0438\u0442\u044c QR</button>`
     : "";
-  const manualButton = currentUser?.role === "admin"
+  const manualButton = currentUser?.role === "admin" && !client.serviceStopped
     ? `<button class="ghost" data-pay="${escapeAttr(client.id)}">\u041f\u0440\u0438\u043d\u044f\u0442\u044c \u043e\u043f\u043b\u0430\u0442\u0443</button>`
+    : "";
+  const serviceButton = currentUser?.role === "admin"
+    ? client.serviceStopped
+      ? `<button class="ghost restore-button" data-service-restore="${escapeAttr(client.id)}" data-client-name="${escapeAttr(client.name)}">Вернуть на обслуживание</button>`
+      : `<button class="ghost stop-service-button" data-service-stop="${escapeAttr(client.id)}" data-client-name="${escapeAttr(client.name)}">Снят с обслуживания</button>`
     : "";
   const deleteButton = currentUser?.role === "admin"
     ? `<button class="ghost danger-button" data-delete-client="${escapeAttr(client.id)}" data-client-name="${escapeAttr(client.name)}">\u0423\u0434\u0430\u043b\u0438\u0442\u044c</button>`
     : "";
-  return `<div class="action-stack">${qrButton}${manualButton}${deleteButton}</div>`;
+  return `<div class="action-stack">${qrButton}${manualButton}${serviceButton}${deleteButton}</div>`;
 }
 
 function renderModeCell(client) {
+  if (client.serviceStopped) {
+    return `
+      <span class="badge muted">Снят с обслуживания</span>
+      <span class="client-meta">Начисления отключены</span>
+    `;
+  }
+
   const summary = [
     client.rentalTerminals ? `\u0410\u0440\u0435\u043d\u0434\u0430: ${client.rentalTerminals}` : "",
     client.serviceTerminals ? `\u041e\u0431\u0441\u043b\u0443\u0436\u0438\u0432\u0430\u043d\u0438\u0435: ${client.serviceTerminals}` : ""
@@ -1124,6 +1140,25 @@ async function deleteClientCard(clientId, clientName) {
   await loadData(true);
 }
 
+async function updateClientServiceStatus(clientId, clientName, stopped) {
+  const message = stopped
+    ? `Снять клиента "${clientName}" с обслуживания? Начисления по аренде и обслуживанию будут остановлены.`
+    : `Вернуть клиента "${clientName}" на обслуживание? Начисления снова будут считаться по терминалам.`;
+  const confirmed = window.confirm(message);
+  if (!confirmed) return;
+
+  await requestJson(`/api/clients/${encodeURIComponent(clientId)}/service-status`, {
+    method: "PATCH",
+    body: JSON.stringify({ stopped })
+  });
+
+  if (activeClientId === clientId) {
+    await openClientDetail(clientId);
+    return;
+  }
+  await loadData(true);
+}
+
 async function openQrPayment(clientId) {
   stopQrPolling();
   const client = dashboard.clients.find(item => item.id === clientId);
@@ -1286,6 +1321,16 @@ async function updateTerminalBillingMode(clientId, terminalId, mode) {
 }
 
 function recalculateClientBilling(client) {
+  if (client.serviceStopped) {
+    client.requiredAmount = 0;
+    client.paidAmount = 0;
+    client.balance = 0;
+    client.rentalTerminals = 0;
+    client.serviceTerminals = 0;
+    client.isPaid = true;
+    return;
+  }
+
   const terminals = client.terminals || [];
   client.terminalCount = terminals.length;
   client.requiredAmount = terminals.reduce((sum, terminal) => sum + Number(terminal.rate || 0), 0);
@@ -1403,6 +1448,18 @@ document.addEventListener("click", event => {
   const deleteClientButton = event.target.closest("[data-delete-client]");
   if (deleteClientButton) {
     deleteClientCard(deleteClientButton.dataset.deleteClient, deleteClientButton.dataset.clientName);
+    return;
+  }
+
+  const serviceStopButton = event.target.closest("[data-service-stop]");
+  if (serviceStopButton) {
+    updateClientServiceStatus(serviceStopButton.dataset.serviceStop, serviceStopButton.dataset.clientName, true);
+    return;
+  }
+
+  const serviceRestoreButton = event.target.closest("[data-service-restore]");
+  if (serviceRestoreButton) {
+    updateClientServiceStatus(serviceRestoreButton.dataset.serviceRestore, serviceRestoreButton.dataset.clientName, false);
     return;
   }
 

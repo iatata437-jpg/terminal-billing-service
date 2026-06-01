@@ -15,7 +15,7 @@ const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
 const DB_PATH = path.join(ROOT, "data", "db.json");
 const CACHE_TTL_MS = Number(process.env.VENDOTEK_CACHE_TTL_MS || 5 * 60 * 1000);
-const ADMIN_EMAIL = (process.env.VENDOTEK_EMAIL || "").toLowerCase();
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || process.env.VENDOTEK_EMAIL || "dr.carter84@gmail.com").toLowerCase();
 const BEPAY_QR_STATUS_POLL_MS = Number(process.env.BEPAY_QR_STATUS_POLL_MS || 10_000);
 const BEPAY_QR_STATUS_LOOKBACK_MS = Number(process.env.BEPAY_QR_STATUS_LOOKBACK_MS || 24 * 60 * 60 * 1000);
 
@@ -521,22 +521,32 @@ function filterClientsForSession(clients, session) {
 }
 
 function clientSummary(client, period = getPeriod()) {
-  const terminalCount = client.terminals.length || Number(client.terminalCount || 0);
-  const terminalRates = client.terminals.length
-    ? client.terminals.map(terminal => Number(terminal.rate || BILLING_MODES[DEFAULT_BILLING_MODE].price))
+  const terminals = client.terminals || [];
+  const serviceStopped = Boolean(client.serviceStopped);
+  const terminalCount = terminals.length || Number(client.terminalCount || 0);
+  const terminalRates = terminals.length
+    ? terminals.map(terminal => Number(terminal.rate || BILLING_MODES[DEFAULT_BILLING_MODE].price))
     : [];
-  const requiredAmount = terminalRates.length
-    ? terminalRates.reduce((sum, rate) => sum + rate, 0)
-    : Number(client.requiredAmount || terminalCount * BILLING_MODES[DEFAULT_BILLING_MODE].price);
-  const paidAmount = client.payments
-    .filter(payment => payment.period === period)
-    .reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
-  const serviceTerminals = client.terminals.length
-    ? client.terminals.filter(terminal => terminal.billingMode === "service").length
-    : Number(client.serviceTerminals || 0);
-  const rentalTerminals = client.terminals.length
-    ? client.terminals.filter(terminal => terminal.billingMode === "rental").length
-    : Number(client.rentalTerminals ?? terminalCount);
+  const requiredAmount = serviceStopped
+    ? 0
+    : terminalRates.length
+      ? terminalRates.reduce((sum, rate) => sum + rate, 0)
+      : Number(client.requiredAmount || terminalCount * BILLING_MODES[DEFAULT_BILLING_MODE].price);
+  const paidAmount = serviceStopped
+    ? 0
+    : (client.payments || [])
+      .filter(payment => payment.period === period)
+      .reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+  const serviceTerminals = serviceStopped
+    ? 0
+    : terminals.length
+      ? terminals.filter(terminal => terminal.billingMode === "service").length
+      : Number(client.serviceTerminals || 0);
+  const rentalTerminals = serviceStopped
+    ? 0
+    : terminals.length
+      ? terminals.filter(terminal => terminal.billingMode === "rental").length
+      : Number(client.rentalTerminals ?? terminalCount);
 
   return {
     ...client,
@@ -546,10 +556,12 @@ function clientSummary(client, period = getPeriod()) {
     rentalTerminals,
     serviceTerminals,
     terminalCount,
+    serviceStopped,
+    serviceStoppedAt: client.serviceStoppedAt || "",
     requiredAmount,
     paidAmount,
-    balance: requiredAmount - paidAmount,
-    isPaid: paidAmount >= requiredAmount && requiredAmount > 0
+    balance: serviceStopped ? 0 : requiredAmount - paidAmount,
+    isPaid: serviceStopped || (paidAmount >= requiredAmount && requiredAmount > 0)
   };
 }
 
@@ -648,11 +660,15 @@ function ensureLocalClient(db, clientId, clientName) {
       contact: "",
       city: "",
       terminals: [],
-      payments: []
+      payments: [],
+      serviceStopped: false,
+      serviceStoppedAt: ""
     };
     db.clients.push(client);
   }
   client.payments ||= [];
+  client.serviceStopped ||= false;
+  client.serviceStoppedAt ||= "";
   return client;
 }
 
@@ -710,6 +726,17 @@ function addTerminalDocument(db, body) {
   db.terminalDocuments[key] ||= [];
   db.terminalDocuments[key].push(document);
   return document;
+}
+
+function setClientServiceStopped(db, clientId, stopped) {
+  const client = db.clients.find(item => item.id === clientId);
+  if (!client) return null;
+
+  client.serviceStopped = Boolean(stopped);
+  client.serviceStoppedAt = stopped ? new Date().toISOString() : "";
+  client.updatedAt = new Date().toISOString();
+  vendotekClientCache.delete(client.tms || client.orgCode || client.id);
+  return client;
 }
 
 function deleteLocalClient(db, clientId) {
@@ -1018,6 +1045,9 @@ async function createQrPayment(req, res, session, clientId) {
 
   if (!client) {
     return sendJson(res, 404, { message: "Client not found" });
+  }
+  if (client.serviceStopped) {
+    return sendJson(res, 400, { message: "Клиент снят с обслуживания, начисления отключены" });
   }
   if (client.balance <= 0) {
     return sendJson(res, 400, { message: "Client has no unpaid balance" });
@@ -1425,6 +1455,31 @@ async function handleApi(req, res, url) {
     } catch (error) {
       return sendJson(res, 400, { message: error.message });
     }
+  }
+
+  if (req.method === "PATCH" && url.pathname.startsWith("/api/clients/") && url.pathname.endsWith("/service-status")) {
+    if (session.role !== "admin") {
+      return sendJson(res, 403, { message: "Менять статус обслуживания может только админ" });
+    }
+
+    const clientId = decodeURIComponent(url.pathname
+      .replace("/api/clients/", "")
+      .replace("/service-status", "")
+      .replace(/\/$/, ""));
+    const body = await collectBody(req);
+    const client = setClientServiceStopped(db, clientId, Boolean(body.stopped));
+    if (!client) {
+      return sendJson(res, 404, { message: "Клиент не найден" });
+    }
+
+    writeDb(db);
+    return sendJson(res, 200, {
+      client: clientSummary({
+        ...client,
+        terminals: client.terminals || [],
+        payments: client.payments || []
+      })
+    });
   }
 
   if (req.method === "DELETE" && url.pathname.startsWith("/api/clients/")) {

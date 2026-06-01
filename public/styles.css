@@ -1277,6 +1277,26 @@ button.ghost {
   background: #fee2e2;
 }
 
+.stop-service-button {
+  color: #7c2d12;
+  border-color: #fed7aa;
+  background: #fff7ed;
+}
+
+.stop-service-button:hover {
+  background: #ffedd5;
+}
+
+.restore-button {
+  color: var(--ok);
+  border-color: #bbf7d0;
+  background: #ecfdf3;
+}
+
+.restore-button:hover {
+  background: #dcfce7;
+}
+
 #qrDialog {
   width: min(640px, calc(100vw - 28px));
 }
