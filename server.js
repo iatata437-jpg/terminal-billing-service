@@ -994,7 +994,7 @@ async function createQrPayment(req, res, session, clientId) {
 
   try {
     const bepay = createBepayClient();
-    const userGuid = crypto.randomUUID();
+    const userGuid = process.env.BEPAY_USER_GUID || crypto.randomUUID();
     const paymentResult = await bepay.generateQr({
       amount: client.balance,
       description: buildPaymentDescription(client, period),
