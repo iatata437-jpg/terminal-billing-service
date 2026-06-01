@@ -1161,10 +1161,11 @@ async function openQrPayment(clientId) {
 }
 
 function renderProviderLinks(providers) {
-  if (!providers.length) return "";
+  const linkedProviders = providers.filter(provider => provider && provider.url);
+  if (!linkedProviders.length) return "";
   return `
     <div class="provider-links">
-      ${providers.map(provider => `
+      ${linkedProviders.map(provider => `
         <a href="${escapeAttr(provider.url)}" target="_blank" rel="noreferrer">
           ${provider.icon ? `<img alt="" src="${escapeAttr(provider.icon)}" />` : ""}
           <span>${escapeHtml(provider.name)}</span>

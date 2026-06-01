@@ -54,7 +54,9 @@ class BepayClient {
     }
     assertGatewayPayload(payload, text);
 
-    return normalizeQr(payload, body, this.amountMultiplier);
+    const normalized = normalizeQr(payload, body, this.amountMultiplier);
+    assertQrCreated(normalized);
+    return normalized;
   }
 
   async getStatus(transactionId) {
@@ -102,6 +104,8 @@ function normalizeQr(payload, requestBody = {}, amountMultiplier = 1) {
       || payload.qr
       || payload.qr_code_base64
       || payload.qrCodeBase64
+      || payload.qrImage
+      || payload.qr_image
       || ""
     ),
     uri: payload.qrCode || payload.qr_code || payload.qr_url || payload.qrUrl || payload.url || "",
@@ -110,6 +114,16 @@ function normalizeQr(payload, requestBody = {}, amountMultiplier = 1) {
     userGuid: payload.user_guid || payload.userGuid || requestBody.user_guid || "",
     hasGatewayTransactionId: Boolean(payload.uuid || payload.qr_transaction_id || payload.qrTransactionId || payload.transaction_id || payload.transactionId)
   };
+}
+
+function assertQrCreated(payment) {
+  const hasProviderLinks = payment.providers.some(provider => provider && provider.url);
+  if (payment.hasGatewayTransactionId || payment.qrCode || payment.uri || hasProviderLinks) return;
+
+  throw new Error(
+    "BePay принял запрос, но не вернул uuid, QR-картинку или платежные ссылки. " +
+    "Это ответ шлюза для текущего Merchant-id; нужно попросить BePay включить динамический QR/платежные ссылки для мерчанта."
+  );
 }
 
 function normalizeStatus(payload, amountMultiplier = 1) {
