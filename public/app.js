@@ -9,6 +9,7 @@ let clientTransactionsRefreshInFlight = false;
 let activeClientId = null;
 let activeViewerClientId = null;
 let activeViewerTerminalId = null;
+let serviceStatusDialogResolve = null;
 const TERMINAL_STATUS_REFRESH_MS = 10000;
 const CLIENT_TERMINAL_VISIBLE_DAYS = 14;
 const API_PREFIX = window.location.pathname.startsWith("/terminal/") ? "/terminal" : "";
@@ -1195,17 +1196,51 @@ async function deleteClientCard(clientId, clientName) {
   await loadData(true);
 }
 
+function confirmServiceStatusChange(clientName, stopped) {
+  const dialog = document.querySelector("#serviceStatusDialog");
+  const icon = document.querySelector("#serviceStatusIcon");
+  document.querySelector("#serviceStatusTitle").textContent = stopped
+    ? "Снять клиента с обслуживания"
+    : "Вернуть клиента на обслуживание";
+  document.querySelector("#serviceStatusText").textContent = stopped
+    ? `Клиент "${clientName}" будет перенесен в снятые клиенты. Начисления по аренде и обслуживанию остановятся.`
+    : `Клиент "${clientName}" вернется в активные клиенты. Начисления снова будут считаться по терминалам.`;
+  icon.textContent = stopped ? "×" : "✓";
+  icon.classList.toggle("is-restore", !stopped);
+  dialog.classList.toggle("is-restore", !stopped);
+
+  return new Promise(resolve => {
+    serviceStatusDialogResolve = resolve;
+    dialog.showModal();
+  });
+}
+
+function closeServiceStatusDialog(confirmed) {
+  const dialog = document.querySelector("#serviceStatusDialog");
+  if (dialog.open) dialog.close();
+  if (!confirmed) {
+    document.querySelectorAll(".service-stop-pending").forEach(row => row.classList.remove("service-stop-pending"));
+  }
+  if (serviceStatusDialogResolve) {
+    serviceStatusDialogResolve(Boolean(confirmed));
+    serviceStatusDialogResolve = null;
+  }
+}
+
 async function updateClientServiceStatus(clientId, clientName, stopped) {
-  const message = stopped
-    ? `Снять клиента "${clientName}" с обслуживания? Начисления по аренде и обслуживанию будут остановлены.`
-    : `Вернуть клиента "${clientName}" на обслуживание? Начисления снова будут считаться по терминалам.`;
-  const confirmed = window.confirm(message);
+  const confirmed = await confirmServiceStatusChange(clientName, stopped);
   if (!confirmed) return;
 
-  await requestJson(`/api/clients/${encodeURIComponent(clientId)}/service-status`, {
-    method: "PATCH",
-    body: JSON.stringify({ stopped })
-  });
+  try {
+    await requestJson(`/api/clients/${encodeURIComponent(clientId)}/service-status`, {
+      method: "PATCH",
+      body: JSON.stringify({ stopped })
+    });
+  } catch (error) {
+    document.querySelectorAll(".service-stop-pending").forEach(row => row.classList.remove("service-stop-pending"));
+    window.alert(error.message);
+    return;
+  }
 
   if (activeClientId === clientId) activeClientId = null;
   await loadData(true);
@@ -1430,6 +1465,12 @@ document.querySelectorAll(".nav-button").forEach(button => {
 document.querySelector("#clientSearch").addEventListener("input", renderClients);
 document.querySelector("#stoppedClientSearch").addEventListener("input", renderStoppedClients);
 document.querySelector("#statusFilter").addEventListener("change", renderTerminals);
+document.querySelector("#cancelServiceStatus").addEventListener("click", () => closeServiceStatusDialog(false));
+document.querySelector("#confirmServiceStatus").addEventListener("click", () => closeServiceStatusDialog(true));
+document.querySelector("#serviceStatusDialog").addEventListener("cancel", event => {
+  event.preventDefault();
+  closeServiceStatusDialog(false);
+});
 document.querySelectorAll("[data-client-tab]").forEach(button => {
   button.addEventListener("click", () => showClientTab(button.dataset.clientTab));
 });
@@ -1508,6 +1549,7 @@ document.addEventListener("click", event => {
 
   const serviceStopButton = event.target.closest("[data-service-stop]");
   if (serviceStopButton) {
+    serviceStopButton.closest("tr")?.classList.add("service-stop-pending");
     updateClientServiceStatus(serviceStopButton.dataset.serviceStop, serviceStopButton.dataset.clientName, true);
     return;
   }

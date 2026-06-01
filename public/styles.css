@@ -456,13 +456,17 @@ tr:last-child td {
 }
 
 .stopped-client-row {
-  background: #2f3540;
+  background: #2b3038;
   color: #f8fafc;
-  box-shadow: inset 5px 0 0 #111827, 0 0 0 1px rgba(148, 163, 184, 0.28), 0 0 18px rgba(15, 23, 42, 0.22);
+  box-shadow: inset 6px 0 0 #0f172a, 0 0 0 1px rgba(148, 163, 184, 0.34), 0 0 22px rgba(15, 23, 42, 0.28);
+}
+
+.stopped-client-row td {
+  background: #2b3038;
 }
 
 .clickable-row.stopped-client-row:hover td {
-  background: #232a35;
+  background: #222832;
 }
 
 .stopped-client-row td {
@@ -482,6 +486,19 @@ tr:last-child td {
 .badge.stopped-dark {
   color: #f8fafc;
   background: #111827;
+}
+
+.service-stop-pending td {
+  animation: serviceStopGlow 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes serviceStopGlow {
+  from {
+    background: #f8fafc;
+  }
+  to {
+    background: #d1d5db;
+  }
 }
 
 .client-meta {
@@ -1329,6 +1346,71 @@ button.ghost {
 
 .restore-button:hover {
   background: #dcfce7;
+}
+
+.service-status-dialog {
+  width: min(520px, calc(100vw - 30px));
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+}
+
+.service-status-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.54);
+  backdrop-filter: blur(3px);
+}
+
+.service-status-modal {
+  display: grid;
+  grid-template-columns: 56px 1fr;
+  gap: 18px;
+  padding: 24px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.26);
+}
+
+.service-status-icon {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #1f2937;
+  color: #fff;
+  font-size: 30px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.service-status-icon.is-restore {
+  background: var(--accent);
+}
+
+.service-status-modal h2 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.service-status-modal p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.service-status-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding-top: 8px;
+}
+
+.service-status-actions button {
+  min-width: 128px;
 }
 
 #qrDialog {

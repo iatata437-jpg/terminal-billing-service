@@ -309,6 +309,20 @@
       </form>
     </dialog>
 
+    <dialog id="serviceStatusDialog" class="service-status-dialog">
+      <form method="dialog" class="service-status-modal">
+        <div class="service-status-icon" id="serviceStatusIcon">!</div>
+        <div>
+          <h2 id="serviceStatusTitle">Подтвердите действие</h2>
+          <p id="serviceStatusText"></p>
+        </div>
+        <div class="service-status-actions">
+          <button type="button" class="ghost" id="cancelServiceStatus">Отмена</button>
+          <button type="button" id="confirmServiceStatus">Подтвердить</button>
+        </div>
+      </form>
+    </dialog>
+
     <div class="payment-success hidden" id="paymentSuccess" aria-live="polite">
       <div class="payment-fireworks" id="paymentFireworks"></div>
       <div class="payment-success-card">
