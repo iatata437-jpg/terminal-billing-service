@@ -835,18 +835,19 @@ function renderReport(report, transactions) {
 
 function renderTerminalModeCell(client, terminal) {
   const mode = terminal.billingMode || "rental";
+  const customRateText = terminal.customRate ? "Своя сумма" : "Стандартная сумма";
   if (currentUser?.role !== "admin") {
     return `
       <div class="terminal-billing">
         <span class="badge ok">${escapeHtml(modeLabels[mode] || mode)}</span>
-        <span class="client-meta">${formatMoney(terminal.rate)} / месяц</span>
+        <span class="client-meta">${formatMoney(terminal.rate)} / месяц${terminal.customRate ? " · своя сумма" : ""}</span>
       </div>
     `;
   }
 
   return `
     <div class="terminal-billing">
-      <span class="client-meta">Тариф терминала: ${formatMoney(terminal.rate)} / месяц</span>
+      <span class="client-meta">Тариф терминала: ${formatMoney(terminal.rate)} / месяц · ${customRateText}</span>
       <div class="mode-toggle terminal-mode-toggle" role="group" aria-label="Тариф терминала">
         <button
           type="button"
@@ -862,6 +863,26 @@ function renderTerminalModeCell(client, terminal) {
           data-terminal-id="${escapeAttr(terminal.id)}"
           data-mode="service"
         >Обслуживание</button>
+      </div>
+      <div class="custom-rate-control">
+        <label>
+          Своя сумма
+          <input
+            type="number"
+            min="1"
+            step="1"
+            inputmode="numeric"
+            value="${escapeAttr(terminal.customRate || terminal.rate || "")}"
+            data-terminal-rate-input="${escapeAttr(terminal.id)}"
+            data-client-id="${escapeAttr(client.id)}"
+          />
+        </label>
+        <button
+          type="button"
+          class="ghost"
+          data-terminal-custom-rate="${escapeAttr(terminal.id)}"
+          data-client-id="${escapeAttr(client.id)}"
+        >Сохранить сумму</button>
       </div>
     </div>
   `;
@@ -1412,7 +1433,7 @@ async function updateBillingMode(clientId, clientName, mode) {
 async function updateTerminalBillingMode(clientId, terminalId, mode) {
   const response = await requestJson(`/api/clients/${encodeURIComponent(clientId)}/terminals/${encodeURIComponent(terminalId)}/billing-mode`, {
     method: "PATCH",
-    body: JSON.stringify({ mode })
+    body: JSON.stringify({ mode, customRate: null })
   });
   const client = dashboard.clients.find(item => item.id === clientId);
   const terminal = client?.terminals?.find(item => item.id === terminalId);
@@ -1421,6 +1442,37 @@ async function updateTerminalBillingMode(clientId, terminalId, mode) {
   terminal.billingMode = response.mode;
   terminal.billingLabel = response.label;
   terminal.rate = response.rate;
+  terminal.defaultRate = response.defaultRate;
+  terminal.customRate = response.customRate;
+  renderClientBillingViews(client);
+}
+
+async function updateTerminalCustomRate(clientId, terminalId) {
+  const client = dashboard.clients.find(item => item.id === clientId);
+  const terminal = client?.terminals?.find(item => item.id === terminalId);
+  if (!client || !terminal) return;
+
+  const input = document.querySelector(`[data-terminal-rate-input="${CSS.escape(terminalId)}"][data-client-id="${CSS.escape(clientId)}"]`);
+  const customRate = Number(input?.value || 0);
+  if (!Number.isFinite(customRate) || customRate <= 0) {
+    window.alert("Укажите корректную сумму тарифа");
+    return;
+  }
+
+  const response = await requestJson(`/api/clients/${encodeURIComponent(clientId)}/terminals/${encodeURIComponent(terminalId)}/billing-mode`, {
+    method: "PATCH",
+    body: JSON.stringify({ mode: terminal.billingMode || "rental", customRate })
+  });
+
+  terminal.billingMode = response.mode;
+  terminal.billingLabel = response.label;
+  terminal.rate = response.rate;
+  terminal.defaultRate = response.defaultRate;
+  terminal.customRate = response.customRate;
+  renderClientBillingViews(client);
+}
+
+function renderClientBillingViews(client) {
   recalculateClientBilling(client);
   renderClientProfile(client);
   document.querySelector("#clientTerminalList").innerHTML = getVisibleClientTerminals(client)
@@ -1560,6 +1612,15 @@ document.addEventListener("click", event => {
       terminalModeButton.dataset.terminalModeClient,
       terminalModeButton.dataset.terminalId,
       terminalModeButton.dataset.mode
+    );
+    return;
+  }
+
+  const terminalCustomRateButton = event.target.closest("[data-terminal-custom-rate]");
+  if (terminalCustomRateButton) {
+    updateTerminalCustomRate(
+      terminalCustomRateButton.dataset.clientId,
+      terminalCustomRateButton.dataset.terminalCustomRate
     );
     return;
   }

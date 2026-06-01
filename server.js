@@ -82,6 +82,7 @@ function normalizeDb(db) {
   db.clients ||= [];
   db.billingModes ||= {};
   db.terminalBillingModes ||= {};
+  db.terminalCustomRates ||= {};
   db.qrPayments ||= [];
   db.terminalDocuments ||= {};
   db.vendotekTransactions ||= {};
@@ -423,11 +424,18 @@ function buildLocalClients(db, session) {
     : localClients.filter(client => canManageClient(session, client.id) || canManageClient(session, client.tms));
 
   return visibleClients.map(client => {
-    const terminalModes = Object.entries(db.terminalBillingModes || {})
+    const terminalBillingEntries = Object.entries(db.terminalBillingModes || {})
       .filter(([key]) => key.startsWith(`${client.id}::`))
-      .map(([, mode]) => BILLING_MODES[mode] ? mode : DEFAULT_BILLING_MODE);
-    const knownRequiredAmount = terminalModes.reduce((sum, mode) => sum + BILLING_MODES[mode].price, 0);
-    const unknownTerminalCount = Math.max(0, Number(client.terminalCount || 0) - terminalModes.length);
+      .map(([key, mode]) => {
+        const billingMode = BILLING_MODES[mode] ? mode : DEFAULT_BILLING_MODE;
+        const customRate = Number(db.terminalCustomRates?.[key]);
+        return {
+          mode: billingMode,
+          rate: customRate > 0 ? customRate : BILLING_MODES[billingMode].price
+        };
+      });
+    const knownRequiredAmount = terminalBillingEntries.reduce((sum, entry) => sum + entry.rate, 0);
+    const unknownTerminalCount = Math.max(0, Number(client.terminalCount || 0) - terminalBillingEntries.length);
     return {
     id: client.id,
     name: client.name || client.id,
@@ -443,8 +451,8 @@ function buildLocalClients(db, session) {
     serviceStopped: Boolean(client.serviceStopped),
     serviceStoppedAt: client.serviceStoppedAt || "",
     requiredAmount: knownRequiredAmount + unknownTerminalCount * BILLING_MODES[DEFAULT_BILLING_MODE].price,
-    rentalTerminals: terminalModes.filter(mode => mode === "rental").length + unknownTerminalCount,
-    serviceTerminals: terminalModes.filter(mode => mode === "service").length,
+    rentalTerminals: terminalBillingEntries.filter(entry => entry.mode === "rental").length + unknownTerminalCount,
+    serviceTerminals: terminalBillingEntries.filter(entry => entry.mode === "service").length,
     payments: client.payments || []
   };
   });
@@ -464,13 +472,22 @@ function getTerminalBillingMode(db, clientId, terminalId) {
   return BILLING_MODES[mode] ? mode : DEFAULT_BILLING_MODE;
 }
 
+function getTerminalCustomRate(db, clientId, terminalId) {
+  const key = getTerminalBillingKey(clientId, terminalId);
+  const rate = Number(db.terminalCustomRates?.[key]);
+  return rate > 0 ? rate : null;
+}
+
 function applyTerminalBilling(db, clientId, terminal) {
   const billingMode = getTerminalBillingMode(db, clientId, terminal.id);
+  const customRate = getTerminalCustomRate(db, clientId, terminal.id);
   return {
     ...terminal,
     billingMode,
     billingLabel: BILLING_MODES[billingMode].label,
-    rate: BILLING_MODES[billingMode].price
+    defaultRate: BILLING_MODES[billingMode].price,
+    customRate,
+    rate: customRate || BILLING_MODES[billingMode].price
   };
 }
 
@@ -750,6 +767,9 @@ function deleteLocalClient(db, clientId) {
 
   for (const key of Object.keys(db.terminalBillingModes || {})) {
     if (key.startsWith(`${clientId}::`)) delete db.terminalBillingModes[key];
+  }
+  for (const key of Object.keys(db.terminalCustomRates || {})) {
+    if (key.startsWith(`${clientId}::`)) delete db.terminalCustomRates[key];
   }
   for (const key of Object.keys(db.terminalDocuments || {})) {
     if (key.startsWith(`${clientId}::`)) delete db.terminalDocuments[key];
@@ -1643,14 +1663,30 @@ async function handleApi(req, res, url) {
       return sendJson(res, 400, { message: "Неизвестный тип обслуживания" });
     }
 
-    db.terminalBillingModes[getTerminalBillingKey(clientId, terminalId)] = mode;
+    const customRate = body.customRate === "" || body.customRate === null || body.customRate === undefined
+      ? null
+      : Number(body.customRate);
+    if (customRate !== null && (!Number.isFinite(customRate) || customRate <= 0)) {
+      return sendJson(res, 400, { message: "Укажите корректную сумму тарифа" });
+    }
+
+    const billingKey = getTerminalBillingKey(clientId, terminalId);
+    db.terminalBillingModes[billingKey] = mode;
+    if (customRate === null) {
+      delete db.terminalCustomRates[billingKey];
+    } else {
+      db.terminalCustomRates[billingKey] = customRate;
+    }
+    const rate = customRate || BILLING_MODES[mode].price;
     writeDb(db);
     return sendJson(res, 200, {
       clientId,
       terminalId,
       mode,
       label: BILLING_MODES[mode].label,
-      rate: BILLING_MODES[mode].price
+      defaultRate: BILLING_MODES[mode].price,
+      customRate,
+      rate
     });
   }
 

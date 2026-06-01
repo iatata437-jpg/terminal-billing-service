@@ -695,6 +695,39 @@ tr:last-child td {
   width: min(360px, 100%);
 }
 
+.custom-rate-control {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  width: min(360px, 100%);
+}
+
+.custom-rate-control label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.custom-rate-control input {
+  width: 100%;
+  min-height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: #fff;
+  color: var(--text);
+  font-weight: 800;
+}
+
+.custom-rate-control button {
+  min-height: 34px;
+  padding: 7px 10px;
+  white-space: nowrap;
+}
+
 .documents-block {
   display: grid;
   align-content: start;
