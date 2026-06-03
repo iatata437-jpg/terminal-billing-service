@@ -36,20 +36,22 @@ class VendotekClient {
     return this.apiGet(`/api/v1/org/${encodeURIComponent(orgName)}/vend/?min-id=${encodeURIComponent(minId)}&restarted=${restarted}`);
   }
 
-  async createUnitTask(unitId, task) {
-    await this.login();
-    return this.sessionPostJson(`/api/unit/${encodeURIComponent(unitId)}/task`, task);
+  async createUnitCommand(unitId, command) {
+    await this.ensureAuth();
+    return this.apiPost(`/api/v1/unit/${encodeURIComponent(unitId)}/command`, command);
   }
 
   async disableUnitPayments(unitId) {
-    return this.createUnitTask(unitId, {
+    return this.createUnitCommand(unitId, {
       type: "stop-card-acceptance",
-      schedule: [
-        {
-          from: "1970-01-01T00:00:00",
-          to: "2038-01-01T00:00:00"
-        }
-      ]
+      value: {
+        schedule: [
+          {
+            from: "1970-01-01T00:00",
+            to: "2038-01-01T00:00"
+          }
+        ]
+      }
     });
   }
 
