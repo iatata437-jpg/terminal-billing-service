@@ -442,6 +442,8 @@ function buildLocalClients(db, session) {
     name: client.name || client.id,
     contractNumber: client.contractNumber || "",
     inn: client.inn || "",
+    ownerPhone: client.ownerPhone || "",
+    extraPhone: client.extraPhone || "",
     tms: client.tms || client.id,
     vendotekName: client.vendotekName || "",
     orgCode: client.tms || client.id,
@@ -678,6 +680,8 @@ function ensureLocalClient(db, clientId, clientName) {
       name: clientName || clientId,
       contractNumber: "",
       inn: "",
+      ownerPhone: "",
+      extraPhone: "",
       tms: clientId,
       contact: "",
       city: "",
@@ -697,6 +701,8 @@ function ensureLocalClient(db, clientId, clientName) {
 function saveLinkedClient(db, body, vendotekOrganizations) {
   const inn = String(body.inn || "").trim();
   const contractNumber = String(body.contractNumber || "").trim();
+  const ownerPhone = String(body.ownerPhone || "").trim();
+  const extraPhone = String(body.extraPhone || "").trim();
   const name = String(body.name || "").trim();
   const tms = String(body.tms || body.vendotekOrg || "").trim();
 
@@ -713,6 +719,9 @@ function saveLinkedClient(db, body, vendotekOrganizations) {
   client.name = name;
   client.inn = inn;
   client.contractNumber = contractNumber;
+  client.ownerPhone = ownerPhone;
+  client.extraPhone = extraPhone;
+  client.contact = ownerPhone || extraPhone;
   client.tms = vendotekOrg.name;
   client.vendotekName = vendotekOrg.display_name || vendotekOrg.name;
   client.terminalCount = Number(client.terminalCount || 0);

@@ -387,7 +387,7 @@ function hideChartTooltip() {
 function renderClients() {
   const query = document.querySelector("#clientSearch").value.trim().toLowerCase();
   const clients = dashboard.clients.filter(client => !client.serviceStopped).filter(client => {
-    const haystack = `${client.contractNumber || ""} ${client.name} ${client.inn || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
+    const haystack = `${client.contractNumber || ""} ${client.name} ${client.inn || ""} ${client.ownerPhone || ""} ${client.extraPhone || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
     return haystack.includes(query);
   });
 
@@ -443,7 +443,7 @@ function renderStoppedClients() {
 
   const query = search.value.trim().toLowerCase();
   const clients = dashboard.clients.filter(client => client.serviceStopped).filter(client => {
-    const haystack = `${client.contractNumber || ""} ${client.name} ${client.inn || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
+    const haystack = `${client.contractNumber || ""} ${client.name} ${client.inn || ""} ${client.ownerPhone || ""} ${client.extraPhone || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
     return haystack.includes(query);
   });
 
@@ -542,6 +542,10 @@ function renderClientProfile(client) {
     ? "Снят с обслуживания"
     : (client.isPaid ? "Оплачено" : `Долг ${formatMoney(client.balance)}`);
   const vendotekName = client.vendotekName || client.tms || client.orgCode || "Не привязан";
+  const phoneMeta = `
+    <span>Телефон владельца ИП: <strong>${escapeHtml(client.ownerPhone || "не указан")}</strong></span>
+    <span>Доп. номер: <strong>${escapeHtml(client.extraPhone || "не указан")}</strong></span>
+  `;
   profile.innerHTML = `
     <div class="client-profile-main">
       <span class="client-profile-label">Карточка клиента</span>
@@ -549,6 +553,7 @@ function renderClientProfile(client) {
       <div class="client-profile-meta">
         <span>Договор: <strong>${escapeHtml(client.contractNumber || "не указан")}</strong></span>
         <span>ИНН: <strong>${escapeHtml(client.inn || "не указан")}</strong></span>
+        ${phoneMeta}
         <span>TMS: <strong>${escapeHtml(client.tms || client.orgCode || "не указан")}</strong></span>
         <span>ЛК TMS: <strong>${escapeHtml(vendotekName)}</strong></span>
       </div>
@@ -1167,6 +1172,8 @@ async function openClientDialog() {
   select.innerHTML = `<option value="">Загружаем TMS из Vendotek...</option>`;
   vendotekClientOptions = [];
   document.querySelector("#clientInn").value = "";
+  document.querySelector("#clientOwnerPhone").value = "";
+  document.querySelector("#clientExtraPhone").value = "";
   document.querySelector("#clientContractNumber").value = "";
   document.querySelector("#clientName").value = "";
   search.value = "";
@@ -1231,6 +1238,8 @@ async function openClientDialog() {
   vendotekClientOptions = [];
 
   document.querySelector("#clientInn").value = "";
+  document.querySelector("#clientOwnerPhone").value = "";
+  document.querySelector("#clientExtraPhone").value = "";
   document.querySelector("#clientContractNumber").value = "";
   document.querySelector("#clientName").value = "";
   search.value = "";
@@ -1302,6 +1311,8 @@ async function submitClient(event) {
       method: "POST",
       body: JSON.stringify({
         inn: document.querySelector("#clientInn").value,
+        ownerPhone: document.querySelector("#clientOwnerPhone").value,
+        extraPhone: document.querySelector("#clientExtraPhone").value,
         contractNumber: document.querySelector("#clientContractNumber").value,
         name: document.querySelector("#clientName").value,
         tms: document.querySelector("#clientTms").value
