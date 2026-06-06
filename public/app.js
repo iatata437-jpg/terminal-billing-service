@@ -893,7 +893,8 @@ function renderTerminalModeCell(client, terminal) {
 }
 
 function renderActions(client) {
-  const qrButton = !client.serviceStopped && client.balance > 0
+  const isMainAdmin = currentUser?.email === "dr.carter84@gmail.com";
+  const qrButton = !isMainAdmin && !client.serviceStopped && client.balance > 0
     ? `<button data-qr="${escapeAttr(client.id)}">\u041e\u043f\u043b\u0430\u0442\u0438\u0442\u044c QR</button>`
     : "";
   const manualButton = currentUser?.role === "admin" && !client.serviceStopped
@@ -907,7 +908,8 @@ function renderActions(client) {
   const deleteButton = currentUser?.role === "admin"
     ? `<button class="ghost danger-button" data-delete-client="${escapeAttr(client.id)}" data-client-name="${escapeAttr(client.name)}">\u0423\u0434\u0430\u043b\u0438\u0442\u044c</button>`
     : "";
-  return `<div class="action-stack">${qrButton}${manualButton}${serviceButton}${deleteButton}</div>`;
+  const stackClass = isMainAdmin ? "action-stack action-stack-column" : "action-stack";
+  return `<div class="${stackClass}">${qrButton}${manualButton}${serviceButton}${deleteButton}</div>`;
 }
 
 function renderModeCell(client) {
