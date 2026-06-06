@@ -602,6 +602,10 @@ tr:last-child td {
   background: #fff;
 }
 
+#clientTmsSearch {
+  margin-bottom: 8px;
+}
+
 .client-profile-main h3 {
   margin: 6px 0 12px;
   font-size: 26px;
