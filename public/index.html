@@ -291,8 +291,17 @@
         </label>
         <label>
           Привязка к Vendotek / TMS
-          <input id="clientTmsSearch" type="search" autocomplete="off" placeholder="Поиск по названию или коду TMS" />
-          <select id="clientTms" required></select>
+          <input id="clientTms" type="hidden" required />
+          <div class="tms-combobox" id="clientTmsCombobox">
+            <button type="button" class="tms-combobox-button" id="clientTmsButton" aria-expanded="false">
+              <span id="clientTmsButtonText">Выберите TMS из Vendotek</span>
+              <span aria-hidden="true">⌄</span>
+            </button>
+            <div class="tms-combobox-panel hidden" id="clientTmsPanel">
+              <input id="clientTmsPanelSearch" type="search" autocomplete="off" placeholder="Поиск по названию или коду TMS" />
+              <div class="tms-combobox-list" id="clientTmsList"></div>
+            </div>
+          </div>
         </label>
         <p class="form-message" id="clientMessage"></p>
         <div class="modal-actions">

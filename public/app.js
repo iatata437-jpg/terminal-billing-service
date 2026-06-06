@@ -1214,6 +1214,83 @@ function renderVendotekClientSelect(query) {
   select.innerHTML = `<option value="">${placeholder}</option>${options}`;
 }
 
+async function openClientDialog() {
+  const input = document.querySelector("#clientTms");
+  const button = document.querySelector("#clientTmsButton");
+  const buttonText = document.querySelector("#clientTmsButtonText");
+  const panel = document.querySelector("#clientTmsPanel");
+  const search = document.querySelector("#clientTmsPanelSearch");
+  const list = document.querySelector("#clientTmsList");
+
+  input.value = "";
+  button.disabled = true;
+  button.setAttribute("aria-expanded", "false");
+  buttonText.textContent = "Загружаем TMS из Vendotek...";
+  panel.classList.add("hidden");
+  list.innerHTML = "";
+  vendotekClientOptions = [];
+
+  document.querySelector("#clientInn").value = "";
+  document.querySelector("#clientContractNumber").value = "";
+  document.querySelector("#clientName").value = "";
+  search.value = "";
+  search.disabled = true;
+  document.querySelector("#clientMessage").textContent = "";
+  document.querySelector("#clientMessage").classList.remove("error");
+  document.querySelector("#clientDialog").showModal();
+
+  try {
+    const payload = await requestJson("/api/vendotek/clients");
+    vendotekClientOptions = payload.clients || [];
+    button.disabled = false;
+    search.disabled = false;
+    renderVendotekClientSelect("");
+  } catch (error) {
+    buttonText.textContent = "Не удалось загрузить TMS";
+    button.disabled = true;
+    document.querySelector("#clientMessage").textContent = error.message;
+    document.querySelector("#clientMessage").classList.add("error");
+  }
+}
+
+function renderVendotekClientSelect(query) {
+  const list = document.querySelector("#clientTmsList");
+  const buttonText = document.querySelector("#clientTmsButtonText");
+  const selectedValue = document.querySelector("#clientTms").value;
+  const normalizedQuery = String(query || "").trim().toLowerCase();
+  const filtered = vendotekClientOptions.filter(client => {
+    const haystack = `${client.name || ""} ${client.orgCode || ""} ${client.id || ""} ${client.legalName || ""}`.toLowerCase();
+    return haystack.includes(normalizedQuery);
+  });
+  const visible = filtered.slice(0, 120);
+  const options = visible.map(client => {
+    const selected = String(client.id) === selectedValue ? " selected" : "";
+    return `
+      <button type="button" class="tms-combobox-option${selected}" data-tms-option="${escapeAttr(client.id)}">
+        <strong>${escapeHtml(client.name)}</strong>
+        <span>${escapeHtml(client.orgCode || client.id)}</span>
+      </button>
+    `;
+  }).join("");
+  const suffix = filtered.length > 120 ? ` Показано 120 из ${filtered.length}` : "";
+  const placeholder = normalizedQuery
+    ? `Найдено: ${filtered.length}.${suffix}`
+    : "Выберите TMS из Vendotek";
+  if (!selectedValue) buttonText.textContent = placeholder;
+  list.innerHTML = options || `<div class="tms-combobox-empty">Ничего не найдено</div>`;
+}
+
+function selectVendotekClient(clientId) {
+  const client = vendotekClientOptions.find(item => String(item.id) === String(clientId));
+  if (!client) return;
+
+  document.querySelector("#clientTms").value = client.id;
+  document.querySelector("#clientTmsButtonText").textContent = `${client.name} (${client.orgCode || client.id})`;
+  document.querySelector("#clientTmsPanel").classList.add("hidden");
+  document.querySelector("#clientTmsButton").setAttribute("aria-expanded", "false");
+  renderVendotekClientSelect(document.querySelector("#clientTmsPanelSearch").value);
+}
+
 async function submitClient(event) {
   event.preventDefault();
   const message = document.querySelector("#clientMessage");
@@ -1637,7 +1714,16 @@ document.querySelector("#refreshData").addEventListener("click", async () => {
   await refreshActiveClientTerminals();
 });
 document.querySelector("#addClientButton").addEventListener("click", openClientDialog);
-document.querySelector("#clientTmsSearch").addEventListener("input", event => renderVendotekClientSelect(event.target.value));
+document.querySelector("#clientTmsPanelSearch").addEventListener("input", event => renderVendotekClientSelect(event.target.value));
+document.querySelector("#clientTmsButton").addEventListener("click", () => {
+  const panel = document.querySelector("#clientTmsPanel");
+  const button = document.querySelector("#clientTmsButton");
+  const isOpen = !panel.classList.contains("hidden");
+  panel.classList.toggle("hidden", isOpen);
+  button.setAttribute("aria-expanded", String(!isOpen));
+  if (isOpen) return;
+  document.querySelector("#clientTmsPanelSearch").focus();
+});
 document.querySelector("#closeDialog").addEventListener("click", () => document.querySelector("#paymentDialog").close());
 document.querySelector("#closeClientDialog").addEventListener("click", () => document.querySelector("#clientDialog").close());
 document.querySelector("#backToClients").addEventListener("click", () => showView("clientsView"));
@@ -1659,6 +1745,17 @@ document.querySelector("#clientForm").addEventListener("submit", submitClient);
 document.querySelector("#documentForm").addEventListener("submit", submitDocument);
 
 document.addEventListener("click", event => {
+  const tmsOption = event.target.closest("[data-tms-option]");
+  if (tmsOption) {
+    selectVendotekClient(tmsOption.dataset.tmsOption);
+    return;
+  }
+
+  if (!event.target.closest("#clientTmsCombobox")) {
+    document.querySelector("#clientTmsPanel")?.classList.add("hidden");
+    document.querySelector("#clientTmsButton")?.setAttribute("aria-expanded", "false");
+  }
+
   const documentScrollButton = event.target.closest("[data-document-scroll]");
   if (documentScrollButton) {
     scrollDocumentPreview(documentScrollButton.dataset.documentScroll);
