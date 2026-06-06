@@ -408,6 +408,80 @@ table {
   min-width: 980px;
 }
 
+#clientsView table,
+#stoppedClientsView table {
+  min-width: 1800px;
+  table-layout: fixed;
+}
+
+#clientsView th:nth-child(1),
+#clientsView td:nth-child(1),
+#stoppedClientsView th:nth-child(1),
+#stoppedClientsView td:nth-child(1) {
+  width: 130px;
+}
+
+#clientsView th:nth-child(2),
+#clientsView td:nth-child(2),
+#stoppedClientsView th:nth-child(2),
+#stoppedClientsView td:nth-child(2) {
+  width: 330px;
+}
+
+#clientsView th:nth-child(3),
+#clientsView td:nth-child(3),
+#stoppedClientsView th:nth-child(3),
+#stoppedClientsView td:nth-child(3) {
+  width: 90px;
+  text-align: center;
+}
+
+#clientsView th:nth-child(4),
+#clientsView td:nth-child(4),
+#stoppedClientsView th:nth-child(4),
+#stoppedClientsView td:nth-child(4) {
+  width: 190px;
+}
+
+#clientsView td:nth-child(4),
+#stoppedClientsView td:nth-child(4) {
+  white-space: nowrap;
+}
+
+#clientsView td:nth-child(4) .client-meta,
+#stoppedClientsView td:nth-child(4) .client-meta {
+  display: inline;
+  margin-top: 0;
+  margin-left: 10px;
+  white-space: nowrap;
+}
+
+#clientsView th:nth-child(5),
+#clientsView td:nth-child(5),
+#clientsView th:nth-child(6),
+#clientsView td:nth-child(6),
+#stoppedClientsView th:nth-child(5),
+#stoppedClientsView td:nth-child(5),
+#stoppedClientsView th:nth-child(6),
+#stoppedClientsView td:nth-child(6) {
+  width: 120px;
+  white-space: nowrap;
+}
+
+#clientsView th:nth-child(7),
+#clientsView td:nth-child(7),
+#stoppedClientsView th:nth-child(7),
+#stoppedClientsView td:nth-child(7) {
+  width: 170px;
+}
+
+#clientsView th:nth-child(8),
+#clientsView td:nth-child(8),
+#stoppedClientsView th:nth-child(8),
+#stoppedClientsView td:nth-child(8) {
+  width: 640px;
+}
+
 th,
 td {
   padding: 14px;
@@ -443,14 +517,14 @@ tr:last-child td {
   display: inline-flex;
   align-items: center;
   min-height: 28px;
-  max-width: 150px;
+  max-width: 100%;
   padding: 5px 9px;
   border-radius: 6px;
   background: #eef3f8;
   color: #334155;
   font-weight: 700;
   line-height: 1.2;
-  word-break: break-word;
+  white-space: nowrap;
 }
 
 #clientsTable .badge.muted {
@@ -1279,6 +1353,7 @@ tr:last-child td {
   padding: 5px 10px;
   font-size: 13px;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .badge.ok {
@@ -1352,13 +1427,22 @@ button.ghost {
 }
 
 .action-stack {
-  display: grid;
+  display: flex;
+  align-items: center;
   gap: 8px;
-  min-width: 140px;
+  min-width: 0;
 }
 
 .action-stack button {
-  width: 100%;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 118px;
+  white-space: nowrap;
+}
+
+.action-stack .stop-service-button,
+.action-stack .restore-button {
+  min-width: 170px;
 }
 
 .danger-button {
