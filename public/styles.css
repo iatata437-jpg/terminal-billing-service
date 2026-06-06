@@ -410,7 +410,7 @@ table {
 
 #clientsView table,
 #stoppedClientsView table {
-  min-width: 1940px;
+  min-width: 1560px;
   table-layout: fixed;
 }
 
@@ -482,7 +482,7 @@ table {
 #clientsView td:nth-child(8),
 #stoppedClientsView th:nth-child(8),
 #stoppedClientsView td:nth-child(8) {
-  width: 640px;
+  width: 220px;
 }
 
 th,
