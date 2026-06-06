@@ -386,14 +386,14 @@ function hideChartTooltip() {
 function renderClients() {
   const query = document.querySelector("#clientSearch").value.trim().toLowerCase();
   const clients = dashboard.clients.filter(client => !client.serviceStopped).filter(client => {
-    const haystack = `${client.name} ${client.inn || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
+    const haystack = `${client.contractNumber || ""} ${client.name} ${client.inn || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
     return haystack.includes(query);
   });
 
   if (!clients.length) {
     document.querySelector("#clientsTable").innerHTML = `
       <tr>
-        <td colspan="7">
+        <td colspan="8">
           <div class="empty-state">${currentUser?.role === "client"
             ? "Для вашего Vendotek-логина еще не создана карточка в нашей системе. Администратор должен добавить клиента и привязать его к TMS."
             : "Клиенты не найдены"}</div>
@@ -419,6 +419,7 @@ function renderClients() {
 
     return `
       <tr class="clickable-row" data-client-row="${escapeAttr(client.id)}">
+        <td><span class="contract-number">${escapeHtml(client.contractNumber || "—")}</span></td>
         <td>
           <span class="client-name">${escapeHtml(client.name)}</span>
           <span class="client-meta">${escapeHtml(meta || "Vendotek")}</span>
@@ -441,14 +442,14 @@ function renderStoppedClients() {
 
   const query = search.value.trim().toLowerCase();
   const clients = dashboard.clients.filter(client => client.serviceStopped).filter(client => {
-    const haystack = `${client.name} ${client.inn || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
+    const haystack = `${client.contractNumber || ""} ${client.name} ${client.inn || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
     return haystack.includes(query);
   });
 
   if (!clients.length) {
     table.innerHTML = `
       <tr>
-        <td colspan="7">
+        <td colspan="8">
           <div class="empty-state">Снятых клиентов нет</div>
         </td>
       </tr>
@@ -467,6 +468,7 @@ function renderStoppedClients() {
 
     return `
       <tr class="clickable-row stopped-client-row" data-client-row="${escapeAttr(client.id)}">
+        <td><span class="contract-number">${escapeHtml(client.contractNumber || "—")}</span></td>
         <td>
           <span class="client-name">${escapeHtml(client.name)}</span>
           <span class="client-meta">${escapeHtml(meta || "Снят с обслуживания")}</span>
@@ -544,6 +546,7 @@ function renderClientProfile(client) {
       <span class="client-profile-label">Карточка клиента</span>
       <h3>${escapeHtml(client.name)}</h3>
       <div class="client-profile-meta">
+        <span>Договор: <strong>${escapeHtml(client.contractNumber || "не указан")}</strong></span>
         <span>ИНН: <strong>${escapeHtml(client.inn || "не указан")}</strong></span>
         <span>TMS: <strong>${escapeHtml(client.tms || client.orgCode || "не указан")}</strong></span>
         <span>ЛК TMS: <strong>${escapeHtml(vendotekName)}</strong></span>
@@ -1159,6 +1162,7 @@ async function openClientDialog() {
   const select = document.querySelector("#clientTms");
   select.innerHTML = `<option value="">Загружаем TMS из Vendotek...</option>`;
   document.querySelector("#clientInn").value = "";
+  document.querySelector("#clientContractNumber").value = "";
   document.querySelector("#clientName").value = "";
   document.querySelector("#clientMessage").textContent = "";
   document.querySelector("#clientMessage").classList.remove("error");
@@ -1191,6 +1195,7 @@ async function submitClient(event) {
       method: "POST",
       body: JSON.stringify({
         inn: document.querySelector("#clientInn").value,
+        contractNumber: document.querySelector("#clientContractNumber").value,
         name: document.querySelector("#clientName").value,
         tms: document.querySelector("#clientTms").value
       })

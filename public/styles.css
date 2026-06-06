@@ -439,6 +439,20 @@ tr:last-child td {
   font-weight: 700;
 }
 
+.contract-number {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  max-width: 150px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: #eef3f8;
+  color: #334155;
+  font-weight: 700;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
 #clientsTable .badge.muted {
   color: #475569;
   background: #eef3f8;
@@ -481,6 +495,11 @@ tr:last-child td {
 
 .stopped-client-row .client-meta {
   color: #cbd5e1;
+}
+
+.stopped-client-row .contract-number {
+  background: #111827;
+  color: #f8fafc;
 }
 
 .badge.stopped-dark {
