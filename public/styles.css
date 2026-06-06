@@ -410,7 +410,7 @@ table {
 
 #clientsView table,
 #stoppedClientsView table {
-  min-width: 1800px;
+  min-width: 1940px;
   table-layout: fixed;
 }
 
@@ -440,7 +440,7 @@ table {
 #clientsView td:nth-child(4),
 #stoppedClientsView th:nth-child(4),
 #stoppedClientsView td:nth-child(4) {
-  width: 190px;
+  width: 320px;
 }
 
 #clientsView td:nth-child(4),
@@ -453,6 +453,9 @@ table {
   display: inline;
   margin-top: 0;
   margin-left: 10px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
