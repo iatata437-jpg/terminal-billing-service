@@ -1,3 +1,5 @@
+const { requestText } = require("./socksHttpClient");
+
 class VendotekClient {
   constructor(options = {}) {
     this.host = (options.host || "https://my.vendotek.com").replace(/\/$/, "");
@@ -212,7 +214,7 @@ class VendotekClient {
     let response;
 
     try {
-      response = await fetch(`${this.host}${path}`, {
+      response = await requestText(`${this.host}${path}`, {
         redirect: "manual",
         ...options,
         signal: options.signal || controller.signal,
@@ -224,6 +226,9 @@ class VendotekClient {
           "X-Requested-With": "XMLHttpRequest",
           ...(options.headers || {})
         }
+      }, {
+        socksProxy: process.env.VENDOTEK_SOCKS_PROXY || process.env.OUTBOUND_SOCKS_PROXY || "",
+        timeoutMs
       });
     } catch (error) {
       if (error.name === "AbortError") {

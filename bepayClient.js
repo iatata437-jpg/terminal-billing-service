@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { requestText } = require("./socksHttpClient");
 
 class BepayClient {
   constructor(options = {}) {
@@ -40,10 +41,12 @@ class BepayClient {
       user_guid: userGuid || cryptoRandomId()
     };
 
-    const response = await fetch(`${this.baseUrl}${this.qrPath}`, {
+    const response = await requestText(`${this.baseUrl}${this.qrPath}`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(body)
+    }, {
+      socksProxy: process.env.BEPAY_SOCKS_PROXY || process.env.OUTBOUND_SOCKS_PROXY || ""
     });
 
     const text = await response.text();
@@ -62,9 +65,11 @@ class BepayClient {
   async getStatus(transactionId) {
     this.assertReady();
 
-    const response = await fetch(`${this.baseUrl}${this.statusPath}/${encodeURIComponent(transactionId)}`, {
+    const response = await requestText(`${this.baseUrl}${this.statusPath}/${encodeURIComponent(transactionId)}`, {
       method: "GET",
       headers: this.headers()
+    }, {
+      socksProxy: process.env.BEPAY_SOCKS_PROXY || process.env.OUTBOUND_SOCKS_PROXY || ""
     });
 
     const text = await response.text();
