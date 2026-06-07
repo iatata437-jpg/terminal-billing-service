@@ -1521,6 +1521,7 @@ async function handleApi(req, res, url) {
         terminalStats: null,
         sync: {
           ok: false,
+          warning: true,
           source: "vendotek",
           message: `Не удалось обновить статусы Vendotek: ${error.message}`
         }
