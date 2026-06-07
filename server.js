@@ -1094,17 +1094,10 @@ async function login(req, res) {
     return sendJson(res, 400, { message: "Введите логин и пароль" });
   }
 
-  const client = createVendotekClient({ email, password, apiKey: "" });
   let auth;
-  try {
-    auth = await client.authenticate();
-  } catch (error) {
-    const isAdmin = email.toLowerCase() === ADMIN_EMAIL;
-    const adminPassword = process.env.ADMIN_PASSWORD || process.env.VENDOTEK_PASSWORD || "";
-    if (!isAdmin || !adminPassword || password !== adminPassword) {
-      throw error;
-    }
-
+  const isAdmin = email.toLowerCase() === ADMIN_EMAIL;
+  const adminPassword = process.env.ADMIN_PASSWORD || process.env.VENDOTEK_PASSWORD || "";
+  if (isAdmin && adminPassword && password === adminPassword) {
     auth = {
       self: {
         name: "Администратор",
@@ -1114,7 +1107,11 @@ async function login(req, res) {
         distributees: []
       }
     };
+  } else {
+    const client = createVendotekClient({ email, password, apiKey: "" });
+    auth = await client.authenticate();
   }
+
   const session = buildSession(email, auth.self, auth.env);
   sessions.set(session.id, session);
   const db = readDb();
