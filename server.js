@@ -1095,7 +1095,26 @@ async function login(req, res) {
   }
 
   const client = createVendotekClient({ email, password, apiKey: "" });
-  const auth = await client.authenticate();
+  let auth;
+  try {
+    auth = await client.authenticate();
+  } catch (error) {
+    const isAdmin = email.toLowerCase() === ADMIN_EMAIL;
+    const adminPassword = process.env.ADMIN_PASSWORD || process.env.VENDOTEK_PASSWORD || "";
+    if (!isAdmin || !adminPassword || password !== adminPassword) {
+      throw error;
+    }
+
+    auth = {
+      self: {
+        name: "Администратор",
+        organization: null
+      },
+      env: {
+        distributees: []
+      }
+    };
+  }
   const session = buildSession(email, auth.self, auth.env);
   sessions.set(session.id, session);
   const db = readDb();

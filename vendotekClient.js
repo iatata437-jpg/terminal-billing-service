@@ -205,18 +205,34 @@ class VendotekClient {
 
   async requestJson(path, options = {}) {
     const url = new URL(path, this.host);
-    const response = await fetch(`${this.host}${path}`, {
-      redirect: "manual",
-      ...options,
-      headers: {
-        Accept: "application/json",
-        Origin: this.host,
-        Referer: `${this.host}/`,
-        "User-Agent": "Mozilla/5.0",
-        "X-Requested-With": "XMLHttpRequest",
-        ...(options.headers || {})
+    const timeoutMs = Math.max(1000, Number(process.env.VENDOTEK_REQUEST_TIMEOUT_MS || 8000));
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    timeout.unref?.();
+    let response;
+
+    try {
+      response = await fetch(`${this.host}${path}`, {
+        redirect: "manual",
+        ...options,
+        signal: options.signal || controller.signal,
+        headers: {
+          Accept: "application/json",
+          Origin: this.host,
+          Referer: `${this.host}/`,
+          "User-Agent": "Mozilla/5.0",
+          "X-Requested-With": "XMLHttpRequest",
+          ...(options.headers || {})
+        }
+      });
+    } catch (error) {
+      if (error.name === "AbortError") {
+        throw new Error(`Vendotek request timed out after ${timeoutMs}ms`);
       }
-    });
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
 
     this.storeCookies(response.headers);
 
