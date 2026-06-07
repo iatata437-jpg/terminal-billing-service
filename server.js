@@ -88,6 +88,7 @@ function normalizeDb(db) {
   db.terminalPaymentCommands ||= [];
   db.vendotekTransactions ||= {};
   db.vendotekTransactionSync ||= {};
+  db.terminalStatsCache ||= null;
   db.sessions ||= {};
   return db;
 }
@@ -399,7 +400,7 @@ async function fetchVendotekTerminalStats(force = false) {
     return acc;
   }, {});
 
-  return {
+  const stats = {
     total: terminals.length,
     online: counts.online || 0,
     error: counts.error || 0,
@@ -407,6 +408,50 @@ async function fetchVendotekTerminalStats(force = false) {
     offlineLong: counts.offline_long || 0,
     offlineStale: counts.offline_stale || 0,
     sync: loaded.sync
+  };
+  saveTerminalStatsCache(stats);
+  return stats;
+}
+
+function terminalStatsPayload(stats = {}) {
+  return {
+    total: Number(stats.total || 0),
+    online: Number(stats.online || 0),
+    error: Number(stats.error || 0),
+    offlineRecent: Number(stats.offlineRecent || 0),
+    offlineLong: Number(stats.offlineLong || 0),
+    offlineStale: Number(stats.offlineStale || 0)
+  };
+}
+
+function saveTerminalStatsCache(stats) {
+  try {
+    const db = readDb();
+    db.terminalStatsCache = {
+      ...terminalStatsPayload(stats),
+      sync: stats.sync || null,
+      updatedAt: new Date().toISOString()
+    };
+    writeDb(db);
+  } catch (error) {
+    console.error(`Terminal stats cache save failed: ${error.message}`);
+  }
+}
+
+function getCachedTerminalStats(db, error) {
+  const cache = db.terminalStatsCache;
+  if (!cache || !Number(cache.total || 0)) return null;
+  const updatedAt = cache.updatedAt
+    ? new Date(cache.updatedAt).toLocaleString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit", day: "2-digit", month: "2-digit", year: "numeric" })
+    : "неизвестно";
+  return {
+    ...terminalStatsPayload(cache),
+    sync: {
+      ok: true,
+      warning: true,
+      source: "vendotek-cache",
+      message: `Vendotek временно недоступен. Показаны последние сохранённые статусы от ${updatedAt}. ${error?.message || ""}`.trim()
+    }
   };
 }
 
@@ -615,9 +660,15 @@ async function buildDashboard(db, session, options = {}) {
   } catch (error) {
     statsSync = {
       ok: false,
+      warning: true,
       source: "vendotek",
       message: `Не удалось загрузить статистику терминалов Vendotek. ${error.message}`
     };
+    const cachedStats = getCachedTerminalStats(db, error);
+    if (cachedStats) {
+      terminalStats = terminalStatsPayload(cachedStats);
+      statsSync = cachedStats.sync;
+    }
   }
   const enrichedClients = fastClientDashboard
     ? loaded.clients
@@ -639,6 +690,7 @@ async function buildDashboard(db, session, options = {}) {
     user: publicSession(session),
     sync: {
       ok: loaded.sync.ok && (statsSync?.ok ?? true),
+      warning: Boolean(statsSync?.warning),
       source: "local+vendotek",
       message: fastClientDashboard
         ? "\u0414\u0430\u043d\u043d\u044b\u0435 \u043e\u0442\u043a\u0440\u044b\u0442\u044b \u0432 \u0431\u044b\u0441\u0442\u0440\u043e\u043c \u0440\u0435\u0436\u0438\u043c\u0435. \u0421\u0442\u0430\u0442\u0443\u0441\u044b TMS \u043e\u0431\u043d\u043e\u0432\u043b\u044f\u044e\u0442\u0441\u044f \u0432 \u0444\u043e\u043d\u0435."
@@ -1456,6 +1508,13 @@ async function handleApi(req, res, url) {
         }
       });
     } catch (error) {
+      const cachedStats = getCachedTerminalStats(db, error);
+      if (cachedStats) {
+        return sendJson(res, 200, {
+          terminalStats: terminalStatsPayload(cachedStats),
+          sync: cachedStats.sync
+        });
+      }
       return sendJson(res, 200, {
         terminalStats: null,
         sync: {

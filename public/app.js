@@ -236,7 +236,8 @@ function renderDashboard() {
   document.querySelector("#servicePrice").textContent = `аренда ${formatMoney(dashboard.rates.rental.price)}, обслуживание ${formatMoney(dashboard.rates.service.price)}`;
   document.querySelector("#period").textContent = dashboard.period;
   document.querySelector("#syncStatus").textContent = dashboard.sync?.message || "";
-  document.querySelector("#syncStatus").classList.toggle("sync-status--error", dashboard.sync && !dashboard.sync.ok);
+  document.querySelector("#syncStatus").classList.toggle("sync-status--warning", Boolean(dashboard.sync?.warning));
+  document.querySelector("#syncStatus").classList.toggle("sync-status--error", dashboard.sync && !dashboard.sync.ok && !dashboard.sync.warning);
   document.querySelector("#syncStatus").classList.toggle("hidden", currentUser?.role === "client");
   document.querySelector("#userPill").textContent = currentUser?.role === "admin"
     ? `Админ: ${currentUser.email}`

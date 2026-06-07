@@ -197,6 +197,12 @@ h1 {
   color: var(--danger);
 }
 
+.sync-status--warning {
+  border-color: #f4c56b;
+  background: #fff7e6;
+  color: #9a5b00;
+}
+
 .metrics {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(210px, 260px);
