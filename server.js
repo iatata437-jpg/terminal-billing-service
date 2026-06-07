@@ -694,7 +694,9 @@ async function buildDashboard(db, session, options = {}) {
       source: "local+vendotek",
       message: fastClientDashboard
         ? "\u0414\u0430\u043d\u043d\u044b\u0435 \u043e\u0442\u043a\u0440\u044b\u0442\u044b \u0432 \u0431\u044b\u0441\u0442\u0440\u043e\u043c \u0440\u0435\u0436\u0438\u043c\u0435. \u0421\u0442\u0430\u0442\u0443\u0441\u044b TMS \u043e\u0431\u043d\u043e\u0432\u043b\u044f\u044e\u0442\u0441\u044f \u0432 \u0444\u043e\u043d\u0435."
-        : `${loaded.sync.message} \u0421\u0442\u0430\u0442\u0438\u0441\u0442\u0438\u043a\u0430 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u0432 Vendotek: ${terminalStats.total} \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b(\u043e\u0432).`
+        : statsSync?.warning || statsSync?.ok === false
+          ? `${loaded.sync.message} ${statsSync.message}`
+          : `${loaded.sync.message} \u0421\u0442\u0430\u0442\u0438\u0441\u0442\u0438\u043a\u0430 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u0432 Vendotek: ${terminalStats.total} \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b(\u043e\u0432).`
     },
     terminalStats,
     stats: {
