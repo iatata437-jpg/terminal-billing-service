@@ -35,7 +35,8 @@
           <small>учет обслуживания</small>
         </div>
       </div>
-      <button class="nav-button active" data-view="clients">Клиенты и оплаты</button>
+      <button class="nav-button active admin-only" data-view="dashboard">Dashboard</button>
+      <button class="nav-button" data-view="clients">Клиенты и оплаты</button>
       <button class="nav-button admin-only" data-view="stoppedClients">Снятые клиенты</button>
       <button class="nav-button" data-view="terminals">Статусы терминалов</button>
     </aside>
@@ -43,7 +44,7 @@
     <main class="shell app-only hidden">
       <header class="topbar">
         <div>
-          <h1>Клиентская база</h1>
+          <h1 id="pageTitle">Dashboard доступности системы</h1>
           <p>Тарифы: <strong id="servicePrice">аренда 1200 сом, обслуживание 450 сом</strong> за терминал в месяц</p>
         </div>
         <div class="topbar-actions">
@@ -56,9 +57,17 @@
 
       <div class="sync-status" id="syncStatus"></div>
 
-      <section class="metrics" id="metrics"></section>
+      <section class="view active dashboard-view admin-only" id="dashboardView">
+        <div class="section-head">
+          <div>
+            <h2>Dashboard доступности системы</h2>
+            <p class="section-subtitle">Мониторинг сети терминалов Vendotek в режиме реального времени</p>
+          </div>
+        </div>
+        <section class="metrics dashboard-metrics" id="metrics"></section>
+      </section>
 
-      <section class="view active" id="clientsView">
+      <section class="view" id="clientsView">
         <div class="section-head">
           <h2>Клиенты</h2>
           <div class="section-actions">

@@ -204,6 +204,20 @@ h1 {
   margin-bottom: 22px;
 }
 
+.dashboard-metrics {
+  grid-template-columns: minmax(520px, 1fr) repeat(3, minmax(170px, 220px));
+  margin-bottom: 0;
+}
+
+.dashboard-view {
+  padding: 22px;
+}
+
+.section-subtitle {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+
 .metric,
 .view,
 .table-wrap {
@@ -222,6 +236,15 @@ h1 {
   gap: 34px;
   min-width: 0;
   width: 100%;
+}
+
+.dashboard-availability-card {
+  min-height: 300px;
+}
+
+.dashboard-kpi-card {
+  min-height: 128px;
+  align-self: stretch;
 }
 
 .metric-ok {
@@ -291,6 +314,13 @@ h1 {
 .terminal-chart-info {
   min-width: 0;
   flex: 1;
+}
+
+.terminal-chart-info p {
+  margin: 8px 0 0;
+  color: var(--text);
+  font-size: 20px;
+  font-weight: 700;
 }
 
 .terminal-legend {

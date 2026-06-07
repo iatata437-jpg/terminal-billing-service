@@ -238,21 +238,17 @@ function renderDashboard() {
   document.querySelector("#syncStatus").textContent = dashboard.sync?.message || "";
   document.querySelector("#syncStatus").classList.toggle("sync-status--error", dashboard.sync && !dashboard.sync.ok);
   document.querySelector("#syncStatus").classList.toggle("hidden", currentUser?.role === "client");
-  const localClient = currentUser?.role === "client" ? dashboard.clients[0] : null;
   document.querySelector("#userPill").textContent = currentUser?.role === "admin"
     ? `Админ: ${currentUser.email}`
     : `Клиент: ${currentUser.organization?.displayName || currentUser.email}`;
 
-  const items = [
-    ["Не оплачено", formatMoney(dashboard.stats.unpaidAmount)]
-  ];
-
   document.querySelector("#metrics").innerHTML = `
-    <article class="metric metric-chart">
+    <article class="metric metric-chart dashboard-availability-card">
       ${renderTerminalDonut(terminalStats)}
       <div class="terminal-chart-info">
-        <span>Статусы терминалов</span>
-        <strong>${terminalStats.online + terminalStats.error} / ${terminalStats.total}</strong>
+        <span>Доступность сети</span>
+        <strong>${terminalStats.onlinePercent}%</strong>
+        <p>${terminalStats.online + terminalStats.error} / ${terminalStats.total} терминалов</p>
         <div class="terminal-legend">
           ${terminalStats.segments.map(segment => `
             <span><i style="background: ${segment.color}"></i>${segment.shortLabel}: ${segment.value} (${segment.percent}%)</span>
@@ -260,12 +256,18 @@ function renderDashboard() {
         </div>
       </div>
     </article>
-    ${items.map(([label, value, className = ""]) => `
-    <article class="metric ${className}">
-      <span>${label}</span>
-      <strong>${value}</strong>
+    <article class="metric dashboard-kpi-card">
+      <span>Всего терминалов</span>
+      <strong>${terminalStats.total}</strong>
     </article>
-  `).join("")}
+    <article class="metric dashboard-kpi-card metric-ok">
+      <span>Доступно</span>
+      <strong>${terminalStats.online + terminalStats.error}</strong>
+    </article>
+    <article class="metric dashboard-kpi-card metric-danger">
+      <span>Не в сети</span>
+      <strong>${terminalStats.offlineRecent + terminalStats.offlineLong + terminalStats.offlineStale}</strong>
+    </article>
   `;
 }
 
@@ -488,6 +490,14 @@ function renderStoppedClients() {
 function showView(viewId) {
   document.querySelectorAll(".view").forEach(item => item.classList.remove("active"));
   document.querySelector(`#${viewId}`).classList.add("active");
+  const titles = {
+    dashboardView: "Dashboard доступности системы",
+    clientsView: "Клиентская база",
+    stoppedClientsView: "Снятые клиенты",
+    terminalsView: "Статусы терминалов",
+    clientDetailView: "Карточка клиента"
+  };
+  document.querySelector("#pageTitle").textContent = titles[viewId] || "Клиентская база";
   const navView = viewId.replace(/View$/, "");
   document.querySelectorAll(".nav-button").forEach(button => {
     button.classList.toggle("active", button.dataset.view === navView);
