@@ -11,6 +11,7 @@ let activeViewerClientId = null;
 let activeViewerTerminalId = null;
 let serviceStatusDialogResolve = null;
 let vendotekClientOptions = [];
+let dashboardFiltersInitialized = false;
 const TERMINAL_STATUS_REFRESH_MS = 10000;
 const CLIENT_TERMINAL_VISIBLE_DAYS = 14;
 const API_PREFIX = window.location.pathname.startsWith("/terminal/") ? "/terminal" : "";
@@ -27,7 +28,7 @@ const statusLabels = {
 
 const statusClasses = {
   online: "ok",
-  error: "danger",
+  error: "warning",
   offline_recent: "warning",
   offline_long: "danger",
   offline_stale: "muted",
@@ -153,6 +154,14 @@ async function loadData(force = false, fast = false) {
   const params = new URLSearchParams();
   if (force) params.set("refresh", "1");
   if (fast || currentUser?.role === "client") params.set("fast", "1");
+  if (currentUser?.role === "admin") {
+    const client = document.querySelector("#dashboardClientFilter")?.value || "";
+    const region = document.querySelector("#dashboardRegionFilter")?.value || "";
+    const status = document.querySelector("#dashboardStatusFilter")?.value || "all";
+    if (client) params.set("client", client);
+    if (region) params.set("region", region);
+    if (status !== "all") params.set("status", status);
+  }
   const query = params.toString();
   dashboard = await requestJson(query ? `/api/dashboard?${query}` : "/api/dashboard");
   currentUser = dashboard.user || currentUser;
@@ -164,6 +173,28 @@ async function loadData(force = false, fast = false) {
   renderStoppedClients();
   renderTerminals();
   showClientStartView();
+}
+
+function getDashboardFilterQuery() {
+  const params = new URLSearchParams();
+  const client = document.querySelector("#dashboardClientFilter")?.value || "";
+  const region = document.querySelector("#dashboardRegionFilter")?.value || "";
+  const status = document.querySelector("#dashboardStatusFilter")?.value || "all";
+  if (client) params.set("client", client);
+  if (region) params.set("region", region);
+  if (status !== "all") params.set("status", status);
+  return params.toString();
+}
+
+function analyticsSummaryToTerminalStats(summary = {}) {
+  return {
+    total: Number(summary.total || 0),
+    online: Number(summary.online || 0),
+    error: Number(summary.error || 0),
+    offlineRecent: Number(summary.offlineRecent || 0),
+    offlineLong: Number(summary.offlineLong || 0),
+    offlineStale: Number(summary.offlineStale || 0)
+  };
 }
 
 function queueBackgroundRefresh() {
@@ -191,12 +222,17 @@ async function refreshTerminalStatuses() {
   if (currentUser.role === "client") return;
   terminalStatusRefreshInFlight = true;
   try {
-    const payload = await requestJson("/api/terminal-stats");
-    if (payload.terminalStats) {
-      dashboard.terminalStats = payload.terminalStats;
+    const payload = await requestJson(`/api/dashboard-analytics?refresh=1&${getDashboardFilterQuery()}`);
+    if (payload.analytics) {
+      dashboard.analytics = payload.analytics;
+      dashboard.terminalStats = analyticsSummaryToTerminalStats(payload.analytics.summary);
     }
-    if (payload.sync) {
-      dashboard.sync = payload.sync;
+    if (payload.analytics?.sync) {
+      dashboard.sync = {
+        ok: payload.analytics.sync.ok,
+        source: "vendotek",
+        message: `Статусы терминалов обновлены: ${new Date(payload.analytics.generatedAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}. Vendotek: ${payload.analytics.summary.total} терминал(ов).`
+      };
     }
     renderDashboard();
     renderTerminals();
@@ -245,31 +281,27 @@ function renderDashboard() {
 
   document.querySelector("#metrics").innerHTML = `
     <article class="metric metric-chart dashboard-availability-card">
-      ${renderTerminalDonut(terminalStats)}
-      <div class="terminal-chart-info">
-        <span>Доступность сети</span>
-        <strong>${terminalStats.onlinePercent}%</strong>
-        <p>${terminalStats.online + terminalStats.error} / ${terminalStats.total} терминалов</p>
-        <div class="terminal-legend">
-          ${terminalStats.segments.map(segment => `
-            <span><i style="background: ${segment.color}"></i>${segment.shortLabel}: ${segment.value} (${segment.percent}%)</span>
-          `).join("")}
+      <h3>Общая доступность сети</h3>
+      <div class="availability-card-body">
+        ${renderTerminalDonut(terminalStats)}
+        <div class="terminal-chart-info">
+          <span>Доступность сети</span>
+          <strong>${terminalStats.onlinePercent}%</strong>
+          <p>${terminalStats.online + terminalStats.error} / ${terminalStats.total} терминалов</p>
+          <div class="terminal-legend">
+            ${terminalStats.segments.map(segment => `
+              <span><i style="background: ${segment.color}"></i>${segment.shortLabel}: ${segment.value} (${segment.percent}%)</span>
+            `).join("")}
+          </div>
         </div>
       </div>
     </article>
-    <article class="metric dashboard-kpi-card">
-      <span>Всего терминалов</span>
-      <strong>${terminalStats.total}</strong>
-    </article>
-    <article class="metric dashboard-kpi-card metric-ok">
-      <span>Доступно</span>
-      <strong>${terminalStats.online + terminalStats.error}</strong>
-    </article>
-    <article class="metric dashboard-kpi-card metric-danger">
-      <span>Не в сети</span>
-      <strong>${terminalStats.offlineRecent + terminalStats.offlineLong + terminalStats.offlineStale}</strong>
-    </article>
   `;
+  renderDashboardFilterOptions();
+  renderAvailability7Days();
+  renderAvailabilityIntraday();
+  renderStatusAnalytics();
+  renderTopClientsDashboard();
 }
 
 function getTerminalStats() {
@@ -283,10 +315,10 @@ function getTerminalStats() {
   const onlinePercent = total ? Math.round(((online + error) / total) * 100) : 0;
   const segments = [
     { shortLabel: "\u0412 \u0441\u0435\u0442\u0438", value: online, color: "#16a34a" },
-    { shortLabel: "\u0421 \u043e\u0448\u0438\u0431\u043a\u043e\u0439", value: error, color: "#dc2626" },
-    { shortLabel: "\u0414\u043e 24\u0447", value: offlineRecent, color: "#f59e0b" },
-    { shortLabel: "\u041d\u0435 \u0432 \u0441\u0435\u0442\u0438", value: offlineLong, color: "#991b1b" },
-    { shortLabel: "> 1 \u043c\u0435\u0441.", value: offlineStale, color: "#94a3b8" }
+    { shortLabel: "\u0421 \u043e\u0448\u0438\u0431\u043a\u043e\u0439", value: error, color: "#f97316" },
+    { shortLabel: "\u0414\u043e 24\u0447", value: offlineRecent, color: "#facc15" },
+    { shortLabel: "\u041d\u0435 \u0432 \u0441\u0435\u0442\u0438", value: offlineLong, color: "#ef4444" },
+    { shortLabel: "> 1 \u043c\u0435\u0441.", value: offlineStale, color: "#7f1d1d" }
   ].map(segment => ({
     ...segment,
     percent: total ? Math.round((segment.value / total) * 100) : 0
@@ -302,6 +334,259 @@ function getTerminalStats() {
     onlinePercent,
     segments
   };
+}
+
+function getDashboardAnalytics() {
+  return dashboard.analytics || {
+    summary: { ...getTerminalStats(), available: getTerminalStats().online + getTerminalStats().error, availablePercent: getTerminalStats().onlinePercent },
+    filters: { clients: [], regions: [], statuses: [] },
+    statuses: {},
+    topClients: [],
+    history: { last7Days: [], line: { samples: [], min: 0, max: 0, current: null, previous: null } },
+    generatedAt: new Date().toISOString()
+  };
+}
+
+function renderDashboardFilterOptions() {
+  const analytics = getDashboardAnalytics();
+  const clientSelect = document.querySelector("#dashboardClientFilter");
+  const regionSelect = document.querySelector("#dashboardRegionFilter");
+  const statusSelect = document.querySelector("#dashboardStatusFilter");
+  if (!clientSelect || !regionSelect || !statusSelect) return;
+
+  const selectedClient = clientSelect.value;
+  const selectedRegion = regionSelect.value;
+  const selectedStatus = statusSelect.value || "all";
+  clientSelect.innerHTML = `<option value="">Все клиенты</option>${(analytics.filters?.clients || []).map(client => `
+    <option value="${escapeAttr(client.name)}">${escapeHtml(client.name)}${client.id ? ` (${escapeHtml(client.id)})` : ""}</option>
+  `).join("")}`;
+  regionSelect.innerHTML = `<option value="">Все регионы</option>${(analytics.filters?.regions || []).map(region => `
+    <option value="${escapeAttr(region)}">${escapeHtml(region)}</option>
+  `).join("")}`;
+  statusSelect.innerHTML = `<option value="all">Все статусы</option>${(analytics.filters?.statuses || []).map(status => `
+    <option value="${escapeAttr(status.key)}">${escapeHtml(status.label)}</option>
+  `).join("")}`;
+  clientSelect.value = selectedClient;
+  regionSelect.value = selectedRegion;
+  statusSelect.value = selectedStatus;
+}
+
+function renderAvailability7Days() {
+  const analytics = getDashboardAnalytics();
+  const container = document.querySelector("#availability7Days");
+  if (!container) return;
+  const days = analytics.history?.last7Days || [];
+  const max = Math.max(100, ...days.map(day => Number(day.percent || 0)));
+  container.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div>
+        <h3>Доступность за последние 7 дней (%)</h3>
+        <p>Ежедневная доступность сети терминалов</p>
+      </div>
+    </div>
+    <div class="bar-chart">
+      ${days.map(day => {
+        const height = Math.max(2, (Number(day.percent || 0) / max) * 100);
+        return `
+          <div class="bar-chart-item" title="${escapeAttr(day.date)}: ${escapeAttr(day.percent)}%">
+            <span>${day.percent ? `${day.percent}%` : "0%"}</span>
+            <i style="height:${height}%"></i>
+            <small>${escapeHtml(day.label)}</small>
+          </div>
+        `;
+      }).join("")}
+    </div>
+  `;
+}
+
+function filterLineSamples(samples, range) {
+  const now = Date.now();
+  const limits = { "24h": 24 * 60 * 60 * 1000, "7d": 7 * 24 * 60 * 60 * 1000, "30d": 30 * 24 * 60 * 60 * 1000 };
+  return (samples || []).filter(sample => now - Date.parse(sample.createdAt || sample.date) <= (limits[range] || limits["24h"]));
+}
+
+function renderAvailabilityIntraday() {
+  const analytics = getDashboardAnalytics();
+  const container = document.querySelector("#availabilityIntraday");
+  if (!container) return;
+  const range = document.querySelector("#dashboardRangeFilter")?.value || "24h";
+  const samples = filterLineSamples(analytics.history?.line?.samples || [], range);
+  const current = samples.at(-1) || analytics.history?.line?.current || { available: 0, percent: 0 };
+  const previous = samples.at(-2) || analytics.history?.line?.previous || current;
+  const values = samples.map(sample => Number(sample.available || 0));
+  const min = values.length ? Math.min(...values) : Number(current.available || 0);
+  const max = values.length ? Math.max(...values) : Number(current.available || 0);
+  const delta = Number(current.available || 0) - Number(previous.available || 0);
+  const points = buildLinePoints(samples, 540, 190);
+  container.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div>
+        <h3>Изменение доступности в течение дня</h3>
+        <p>Автообновление каждые 15 минут, текущий опрос каждые 10 секунд</p>
+      </div>
+      <span class="last-updated">Обновлено: ${formatDate(analytics.generatedAt || new Date())}</span>
+    </div>
+    <div class="line-chart">
+      <svg viewBox="0 0 560 220" role="img" aria-label="Динамика доступности">
+        <g class="line-grid">
+          <line x1="10" y1="20" x2="550" y2="20"></line>
+          <line x1="10" y1="80" x2="550" y2="80"></line>
+          <line x1="10" y1="140" x2="550" y2="140"></line>
+          <line x1="10" y1="200" x2="550" y2="200"></line>
+        </g>
+        <polyline points="${points}" fill="none" stroke="#16a34a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"></polyline>
+        ${points.split(" ").filter(Boolean).map(point => `<circle cx="${point.split(",")[0]}" cy="${point.split(",")[1]}" r="3" fill="#16a34a"></circle>`).join("")}
+      </svg>
+    </div>
+    <div class="line-kpis">
+      <span>Текущее <strong>${Number(current.available || 0)}</strong> <em>${Number(current.percent || 0)}%</em></span>
+      <span>Максимум <strong>${max}</strong></span>
+      <span>Минимум <strong>${min}</strong></span>
+      <span>Изменение <strong class="${delta >= 0 ? "positive" : "negative"}">${delta >= 0 ? "+" : ""}${delta}</strong></span>
+    </div>
+  `;
+}
+
+function buildLinePoints(samples, width, height) {
+  if (!samples.length) return "";
+  const max = Math.max(1, ...samples.map(sample => Number(sample.available || 0)));
+  return samples.map((sample, index) => {
+    const x = 10 + (samples.length === 1 ? width : (index / (samples.length - 1)) * width);
+    const y = 200 - (Number(sample.available || 0) / max) * height;
+    return `${x.toFixed(1)},${Math.max(12, y).toFixed(1)}`;
+  }).join(" ");
+}
+
+function renderMiniDonut(statusBlock) {
+  const percent = Number(statusBlock.percent || 0);
+  const color = statusBlock.color || "#16a34a";
+  return `
+    <div class="mini-donut" style="--value:${percent};--color:${escapeAttr(color)}">
+      <span>${percent}%</span>
+    </div>
+  `;
+}
+
+function renderStatusAnalytics() {
+  const analytics = getDashboardAnalytics();
+  const container = document.querySelector("#statusAnalytics");
+  if (!container) return;
+  const blocks = Object.values(analytics.statuses || {});
+  container.innerHTML = blocks.map(block => `
+    <article class="status-analytics-card">
+      <div class="status-card-title" style="--status-color:${escapeAttr(block.color)}">
+        <div>
+          <h3>${escapeHtml(block.label)}</h3>
+          <p>${block.count} терминал(ов) (${block.percent}%)</p>
+        </div>
+      </div>
+      <div class="status-card-body">
+        ${renderMiniDonut(block)}
+        <table>
+          <thead><tr><th>Клиент</th><th>Кол-во</th><th>%</th></tr></thead>
+          <tbody>
+            ${(block.preview || []).map(row => `
+              <tr>
+                <td>${escapeHtml(row.clientName)}</td>
+                <td>${row.count}</td>
+                <td>${row.percent}%</td>
+              </tr>
+            `).join("") || `<tr><td colspan="3">Нет данных</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      <button type="button" class="link-button" data-status-list="${escapeAttr(block.key)}">Показать все (${(block.clients || []).length})</button>
+    </article>
+  `).join("");
+}
+
+function renderTopClientsDashboard() {
+  const analytics = getDashboardAnalytics();
+  const container = document.querySelector("#topClientsDashboard");
+  if (!container) return;
+  const statuses = analytics.filters?.statuses || [];
+  container.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div>
+        <h3>ТОП-10 клиентов</h3>
+        <p>Крупнейшие клиенты по количеству терминалов</p>
+      </div>
+    </div>
+    <div class="top-clients-table-wrap">
+      <table class="top-clients-table">
+        <thead>
+          <tr>
+            <th>Клиент</th>
+            <th>Всего</th>
+            ${statuses.map(status => `<th>${escapeHtml(status.label)}</th>`).join("")}
+            <th>Доступность</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${(analytics.topClients || []).map(client => `
+            <tr>
+              <td><strong>${escapeHtml(client.name)}</strong><small>${escapeHtml(client.region || "")}</small></td>
+              <td>${client.total}</td>
+              ${client.statuses.map(status => `
+                <td>
+                  <span class="status-pill" style="--status-color:${escapeAttr(status.color)}"></span>
+                  ${status.count} <small>${status.percent}%</small>
+                </td>
+              `).join("")}
+              <td><strong class="availability-value">${client.availability}%</strong></td>
+            </tr>
+          `).join("") || `<tr><td colspan="${statuses.length + 3}">Нет данных</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function openStatusList(statusKey) {
+  const analytics = getDashboardAnalytics();
+  const block = analytics.statuses?.[statusKey];
+  if (!block) return;
+  let dialog = document.querySelector("#statusListDialog");
+  if (!dialog) {
+    dialog = document.createElement("dialog");
+    dialog.id = "statusListDialog";
+    dialog.className = "status-list-dialog";
+    document.body.appendChild(dialog);
+  }
+  dialog.innerHTML = `
+    <form method="dialog" class="status-list-modal">
+      <div class="document-viewer-topbar">
+        <div>
+          <h2>${escapeHtml(block.label)}</h2>
+          <p>${block.count} терминал(ов), ${block.percent}% от выбранной сети</p>
+        </div>
+        <button type="submit" class="viewer-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="table-wrap status-list-table">
+        <table>
+          <thead>
+            <tr><th>Клиент</th><th>Регион</th><th>Кол-во</th><th>%</th></tr>
+          </thead>
+          <tbody>
+            ${(block.clients || []).map(row => `
+              <tr>
+                <td>${escapeHtml(row.clientName)}</td>
+                <td>${escapeHtml(row.region || "")}</td>
+                <td>${row.count}</td>
+                <td>${row.percent}%</td>
+              </tr>
+            `).join("") || `<tr><td colspan="4">Нет данных</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+    </form>
+  `;
+  dialog.showModal();
+}
+
+function exportDashboardAnalytics() {
+  const query = getDashboardFilterQuery();
+  window.location.href = `${API_PREFIX}/api/dashboard-analytics/export${query ? `?${query}` : ""}`;
 }
 
 function renderTerminalDonut(stats) {
@@ -1717,6 +2002,11 @@ document.querySelectorAll(".nav-button").forEach(button => {
 document.querySelector("#clientSearch").addEventListener("input", renderClients);
 document.querySelector("#stoppedClientSearch").addEventListener("input", renderStoppedClients);
 document.querySelector("#statusFilter").addEventListener("change", renderTerminals);
+["#dashboardClientFilter", "#dashboardRegionFilter", "#dashboardStatusFilter"].forEach(selector => {
+  document.querySelector(selector)?.addEventListener("change", () => loadData(true));
+});
+document.querySelector("#dashboardRangeFilter")?.addEventListener("change", renderAvailabilityIntraday);
+document.querySelector("#exportDashboard")?.addEventListener("click", exportDashboardAnalytics);
 document.querySelector("#cancelServiceStatus").addEventListener("click", () => closeServiceStatusDialog(false));
 document.querySelector("#confirmServiceStatus").addEventListener("click", () => closeServiceStatusDialog(true));
 document.querySelector("#serviceStatusDialog").addEventListener("cancel", event => {
@@ -1801,6 +2091,12 @@ document.addEventListener("click", event => {
     document.querySelectorAll("[data-view-doc-id]").forEach(button => button.classList.remove("active"));
     viewerDocButton.classList.add("active");
     renderDocumentPreview(findActiveViewerDocument(viewerDocButton.dataset.viewDocId));
+    return;
+  }
+
+  const statusListButton = event.target.closest("[data-status-list]");
+  if (statusListButton) {
+    openStatusList(statusListButton.dataset.statusList);
     return;
   }
 

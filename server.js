@@ -89,6 +89,7 @@ function normalizeDb(db) {
   db.vendotekTransactions ||= {};
   db.vendotekTransactionSync ||= {};
   db.terminalStatsCache ||= null;
+  db.availabilityHistory ||= [];
   db.sessions ||= {};
   return db;
 }
@@ -100,6 +101,14 @@ function sendJson(res, statusCode, payload, headers = {}) {
     ...headers
   });
   res.end(JSON.stringify(payload));
+}
+
+function sendBuffer(res, statusCode, buffer, headers = {}) {
+  res.writeHead(statusCode, {
+    "Cache-Control": "no-store",
+    ...headers
+  });
+  res.end(buffer);
 }
 
 function escapeHtml(value) {
@@ -392,25 +401,332 @@ async function fetchVendotekClientByOrg(orgName, force = false) {
   return promise;
 }
 
-async function fetchVendotekTerminalStats(force = false) {
-  const loaded = await fetchVendotekClients(force);
-  const terminals = loaded.clients.flatMap(client => client.terminals || []);
-  const counts = terminals.reduce((acc, terminal) => {
-    acc[terminal.status] = (acc[terminal.status] || 0) + 1;
+const TERMINAL_STATUS_DEFS = [
+  { key: "online", label: "В сети", shortLabel: "В сети", color: "#16a34a" },
+  { key: "error", label: "С ошибкой", shortLabel: "Ошибка", color: "#f97316" },
+  { key: "offline_recent", label: "До 24 часов", shortLabel: "До 24ч", color: "#facc15" },
+  { key: "offline_long", label: "Не в сети", shortLabel: "Не в сети", color: "#ef4444" },
+  { key: "offline_stale", label: "Более 1 месяца", shortLabel: "> 1 мес.", color: "#7f1d1d" }
+];
+
+function terminalClientName(client) {
+  return client.name || client.legalName || client.orgCode || client.id || "Клиент";
+}
+
+function clientRegion(client, terminal = {}) {
+  return terminal.city || client.city || terminal.address || client.address || "Не указан";
+}
+
+function makePercent(value, total, digits = 1) {
+  return total ? Number(((Number(value || 0) / total) * 100).toFixed(digits)) : 0;
+}
+
+function emptyStatusCounts() {
+  return TERMINAL_STATUS_DEFS.reduce((acc, status) => {
+    acc[status.key] = 0;
     return acc;
   }, {});
+}
 
-  const stats = {
-    total: terminals.length,
+function statusCountsFromTerminals(terminals) {
+  return terminals.reduce((acc, terminal) => {
+    if (acc[terminal.status] === undefined) acc[terminal.status] = 0;
+    acc[terminal.status] += 1;
+    return acc;
+  }, emptyStatusCounts());
+}
+
+function terminalStatsFromCounts(counts, total) {
+  return {
+    total,
     online: counts.online || 0,
     error: counts.error || 0,
     offlineRecent: counts.offline_recent || 0,
     offlineLong: counts.offline_long || 0,
-    offlineStale: counts.offline_stale || 0,
-    sync: loaded.sync
+    offlineStale: counts.offline_stale || 0
   };
+}
+
+function buildStatusBreakdown(clients, terminals, total) {
+  const breakdown = {};
+  for (const status of TERMINAL_STATUS_DEFS) {
+    const byClient = new Map();
+    for (const item of terminals.filter(entry => entry.status === status.key)) {
+      const key = item.clientKey;
+      const existing = byClient.get(key) || {
+        clientId: key,
+        clientName: item.clientName,
+        region: item.region,
+        count: 0
+      };
+      existing.count += 1;
+      byClient.set(key, existing);
+    }
+    const rows = [...byClient.values()]
+      .sort((a, b) => b.count - a.count || a.clientName.localeCompare(b.clientName, "ru"))
+      .map(row => ({
+        ...row,
+        percent: makePercent(row.count, terminals.filter(entry => entry.status === status.key).length)
+      }));
+    const count = terminals.filter(entry => entry.status === status.key).length;
+    breakdown[status.key] = {
+      ...status,
+      count,
+      percent: makePercent(count, total),
+      clients: rows,
+      preview: rows.slice(0, 5)
+    };
+  }
+  return breakdown;
+}
+
+function buildTopClients(clients, terminals) {
+  return clients
+    .map(client => {
+      const clientKey = client.orgCode || client.id || client.name;
+      const clientTerminals = terminals.filter(terminal => terminal.clientKey === clientKey);
+      const counts = statusCountsFromTerminals(clientTerminals);
+      const total = clientTerminals.length;
+      return {
+        id: clientKey,
+        name: terminalClientName(client),
+        region: client.city || "",
+        total,
+        availability: makePercent((counts.online || 0) + (counts.error || 0), total),
+        statuses: TERMINAL_STATUS_DEFS.map(status => ({
+          ...status,
+          count: counts[status.key] || 0,
+          percent: makePercent(counts[status.key] || 0, total)
+        }))
+      };
+    })
+    .filter(client => client.total > 0)
+    .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, "ru"))
+    .slice(0, 10);
+}
+
+function getAvailabilityHistory(db, currentStats) {
+  const now = new Date();
+  const history = (db.availabilityHistory || [])
+    .filter(sample => sample && sample.createdAt)
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const todayKey = now.toISOString().slice(0, 10);
+  const samples = history.length ? history : [{
+    createdAt: now.toISOString(),
+    date: todayKey,
+    total: currentStats.total,
+    available: currentStats.online + currentStats.error,
+    percent: makePercent(currentStats.online + currentStats.error, currentStats.total, 2)
+  }];
+
+  const dailyMap = new Map();
+  for (const sample of samples) {
+    const key = (sample.date || sample.createdAt.slice(0, 10));
+    dailyMap.set(key, sample);
+  }
+  const last7Days = [];
+  for (let index = 6; index >= 0; index -= 1) {
+    const date = new Date(now);
+    date.setDate(date.getDate() - index);
+    const key = date.toISOString().slice(0, 10);
+    const sample = dailyMap.get(key);
+    last7Days.push({
+      date: key,
+      label: date.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }),
+      total: Number(sample?.total || 0),
+      available: Number(sample?.available || 0),
+      percent: Number(sample?.percent || 0)
+    });
+  }
+
+  const lineSamples = samples
+    .filter(sample => Date.now() - Date.parse(sample.createdAt) <= 30 * 24 * 60 * 60 * 1000)
+    .map(sample => ({
+      createdAt: sample.createdAt,
+      time: new Date(sample.createdAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
+      date: sample.createdAt.slice(0, 10),
+      total: Number(sample.total || 0),
+      available: Number(sample.available || 0),
+      percent: Number(sample.percent || 0)
+    }));
+  const values = lineSamples.map(sample => sample.available).filter(value => value > 0);
+  return {
+    lastUpdatedAt: samples.at(-1)?.createdAt || now.toISOString(),
+    last7Days,
+    line: {
+      samples: lineSamples,
+      current: lineSamples.at(-1) || null,
+      previous: lineSamples.at(-2) || null,
+      min: values.length ? Math.min(...values) : 0,
+      max: values.length ? Math.max(...values) : 0
+    }
+  };
+}
+
+function recordAvailabilitySample(stats) {
+  try {
+    if (!stats?.total) return;
+    const db = readDb();
+    const now = new Date();
+    const available = Number(stats.online || 0) + Number(stats.error || 0);
+    const sample = {
+      createdAt: now.toISOString(),
+      date: now.toISOString().slice(0, 10),
+      total: Number(stats.total || 0),
+      available,
+      percent: makePercent(available, stats.total, 2)
+    };
+    const history = (db.availabilityHistory || [])
+      .filter(item => Date.now() - Date.parse(item.createdAt || 0) <= 31 * 24 * 60 * 60 * 1000);
+    const last = history.at(-1);
+    if (!last || Date.now() - Date.parse(last.createdAt) >= 14 * 60 * 1000) {
+      history.push(sample);
+    } else {
+      history[history.length - 1] = sample;
+    }
+    db.availabilityHistory = history;
+    writeDb(db);
+  } catch (error) {
+    console.error(`Availability history save failed: ${error.message}`);
+  }
+}
+
+function buildTerminalAnalyticsPayload(db, clients, sync, filters = {}) {
+  const clientFilter = String(filters.client || "").trim().toLowerCase();
+  const regionFilter = String(filters.region || "").trim().toLowerCase();
+  const statusFilter = String(filters.status || "all");
+  const flattened = [];
+  const filteredClients = [];
+
+  for (const client of clients) {
+    const clientName = terminalClientName(client);
+    const clientKey = client.orgCode || client.id || clientName;
+    const sourceTerminals = client.terminals || [];
+    const terminals = sourceTerminals
+      .map(terminal => ({
+        ...terminal,
+        clientKey,
+        clientName,
+        region: clientRegion(client, terminal)
+      }))
+      .filter(terminal => {
+        const haystack = `${clientName} ${clientKey}`.toLowerCase();
+        const region = String(terminal.region || "").toLowerCase();
+        if (clientFilter && !haystack.includes(clientFilter)) return false;
+        if (regionFilter && !region.includes(regionFilter)) return false;
+        if (statusFilter !== "all" && terminal.status !== statusFilter) return false;
+        return true;
+      });
+    if (terminals.length) {
+      filteredClients.push({ ...client, terminals });
+      flattened.push(...terminals);
+    }
+  }
+
+  const counts = statusCountsFromTerminals(flattened);
+  const stats = terminalStatsFromCounts(counts, flattened.length);
+  const available = stats.online + stats.error;
+  const regions = [...new Set(clients.flatMap(client => (client.terminals || []).map(terminal => clientRegion(client, terminal))).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, "ru"));
+
+  return {
+    sync,
+    generatedAt: new Date().toISOString(),
+    filters: {
+      clients: clients.map(client => ({ id: client.orgCode || client.id || client.name, name: terminalClientName(client) }))
+        .filter(client => client.id || client.name)
+        .sort((a, b) => a.name.localeCompare(b.name, "ru")),
+      regions,
+      statuses: TERMINAL_STATUS_DEFS
+    },
+    summary: {
+      ...stats,
+      available,
+      availablePercent: makePercent(available, stats.total)
+    },
+    statuses: buildStatusBreakdown(filteredClients, flattened, stats.total),
+    topClients: buildTopClients(filteredClients, flattened),
+    history: getAvailabilityHistory(db, stats)
+  };
+}
+
+async function fetchVendotekTerminalAnalytics(db, force = false, filters = {}) {
+  const loaded = await fetchVendotekClients(force);
+  const terminals = loaded.clients.flatMap(client => client.terminals || []);
+  const counts = statusCountsFromTerminals(terminals);
+  const stats = { ...terminalStatsFromCounts(counts, terminals.length), sync: loaded.sync };
   saveTerminalStatsCache(stats);
-  return stats;
+  recordAvailabilitySample(stats);
+  return buildTerminalAnalyticsPayload(db, loaded.clients, loaded.sync, filters);
+}
+
+function analyticsToWorkbook(analytics) {
+  const workbook = XLSX.utils.book_new();
+  const summaryRows = [
+    ["Показатель", "Значение"],
+    ["Всего терминалов", analytics.summary.total],
+    ["Доступно", analytics.summary.available],
+    ["Доступность, %", analytics.summary.availablePercent],
+    ["В сети", analytics.summary.online],
+    ["С ошибкой", analytics.summary.error],
+    ["До 24 часов", analytics.summary.offlineRecent],
+    ["Не в сети", analytics.summary.offlineLong],
+    ["Более 1 месяца", analytics.summary.offlineStale],
+    ["Обновлено", new Date(analytics.generatedAt).toLocaleString("ru-RU")]
+  ];
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(summaryRows), "Сводка");
+
+  for (const status of TERMINAL_STATUS_DEFS) {
+    const block = analytics.statuses[status.key];
+    const rows = [["Клиент", "Регион", "Кол-во", "%"]];
+    for (const client of block.clients) {
+      rows.push([client.clientName, client.region, client.count, client.percent]);
+    }
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), status.shortLabel.replace(/[\\/?*[\]:]/g, ""));
+  }
+
+  const topRows = [["Клиент", "Всего", "Доступность, %", "В сети", "С ошибкой", "До 24 часов", "Не в сети", "Более 1 месяца"]];
+  for (const client of analytics.topClients) {
+    const byStatus = Object.fromEntries(client.statuses.map(status => [status.key, status.count]));
+    topRows.push([
+      client.name,
+      client.total,
+      client.availability,
+      byStatus.online || 0,
+      byStatus.error || 0,
+      byStatus.offline_recent || 0,
+      byStatus.offline_long || 0,
+      byStatus.offline_stale || 0
+    ]);
+  }
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(topRows), "ТОП-10");
+
+  const dailyRows = [["Дата", "Всего", "Доступно", "Доступность, %"]];
+  for (const day of analytics.history.last7Days) {
+    dailyRows.push([day.date, day.total, day.available, day.percent]);
+  }
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(dailyRows), "7 дней");
+
+  const lineRows = [["Время", "Дата", "Всего", "Доступно", "Доступность, %"]];
+  for (const sample of analytics.history.line.samples) {
+    lineRows.push([sample.time, sample.date, sample.total, sample.available, sample.percent]);
+  }
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(lineRows), "Динамика");
+  return workbook;
+}
+
+async function fetchVendotekTerminalStats(force = false) {
+  const db = readDb();
+  const analytics = await fetchVendotekTerminalAnalytics(db, force);
+  return {
+    ...analytics.summary,
+    online: analytics.summary.online,
+    error: analytics.summary.error,
+    offlineRecent: analytics.summary.offlineRecent,
+    offlineLong: analytics.summary.offlineLong,
+    offlineStale: analytics.summary.offlineStale,
+    sync: analytics.sync
+  };
 }
 
 function terminalStatsPayload(stats = {}) {
@@ -646,8 +962,13 @@ async function buildDashboard(db, session, options = {}) {
     offlineStale: 0
   };
   let statsSync = null;
+  let terminalAnalytics = null;
   if (!fastClientDashboard) try {
-    const vendotekStats = await fetchVendotekTerminalStats(Boolean(options.force));
+    terminalAnalytics = await fetchVendotekTerminalAnalytics(db, Boolean(options.force), options.analyticsFilters || {});
+    const vendotekStats = {
+      ...terminalAnalytics.summary,
+      sync: terminalAnalytics.sync
+    };
     terminalStats = {
       total: vendotekStats.total,
       online: vendotekStats.online,
@@ -699,6 +1020,7 @@ async function buildDashboard(db, session, options = {}) {
           : `${loaded.sync.message} \u0421\u0442\u0430\u0442\u0438\u0441\u0442\u0438\u043a\u0430 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u0432 Vendotek: ${terminalStats.total} \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b(\u043e\u0432).`
     },
     terminalStats,
+    analytics: terminalAnalytics,
     stats: {
       clientCount: clients.length,
       terminalCount,
@@ -1487,8 +1809,36 @@ async function handleApi(req, res, url) {
   if (req.method === "GET" && url.pathname === "/api/dashboard") {
     return sendJson(res, 200, await buildDashboard(db, session, {
       force: url.searchParams.get("refresh") === "1",
-      fast: url.searchParams.get("fast") === "1"
+      fast: url.searchParams.get("fast") === "1",
+      analyticsFilters: {
+        client: url.searchParams.get("client") || "",
+        region: url.searchParams.get("region") || "",
+        status: url.searchParams.get("status") || "all"
+      }
     }));
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/dashboard-analytics") {
+    const analytics = await fetchVendotekTerminalAnalytics(db, url.searchParams.get("refresh") === "1", {
+      client: url.searchParams.get("client") || "",
+      region: url.searchParams.get("region") || "",
+      status: url.searchParams.get("status") || "all"
+    });
+    return sendJson(res, 200, { analytics });
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/dashboard-analytics/export") {
+    const analytics = await fetchVendotekTerminalAnalytics(db, false, {
+      client: url.searchParams.get("client") || "",
+      region: url.searchParams.get("region") || "",
+      status: url.searchParams.get("status") || "all"
+    });
+    const workbook = analyticsToWorkbook(analytics);
+    const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+    return sendBuffer(res, 200, buffer, {
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename="terminal-dashboard-${new Date().toISOString().slice(0, 10)}.xlsx"`
+    });
   }
 
   if (req.method === "GET" && url.pathname === "/api/terminal-stats") {

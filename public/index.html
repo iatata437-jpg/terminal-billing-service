@@ -63,8 +63,31 @@
             <h2>Dashboard доступности системы</h2>
             <p class="section-subtitle">Мониторинг сети терминалов Vendotek в режиме реального времени</p>
           </div>
+          <div class="dashboard-filterbar">
+            <select id="dashboardClientFilter">
+              <option value="">Все клиенты</option>
+            </select>
+            <select id="dashboardRegionFilter">
+              <option value="">Все регионы</option>
+            </select>
+            <select id="dashboardStatusFilter">
+              <option value="all">Все статусы</option>
+            </select>
+            <select id="dashboardRangeFilter">
+              <option value="24h">Последние 24 часа</option>
+              <option value="7d">Последние 7 дней</option>
+              <option value="30d">Последние 30 дней</option>
+            </select>
+            <button type="button" class="ghost" id="exportDashboard">Экспорт</button>
+          </div>
         </div>
-        <section class="metrics dashboard-metrics" id="metrics"></section>
+        <section class="dashboard-top-row">
+          <section class="metrics dashboard-metrics" id="metrics"></section>
+          <article class="dashboard-panel" id="availability7Days"></article>
+          <article class="dashboard-panel" id="availabilityIntraday"></article>
+        </section>
+        <section class="status-analytics-grid" id="statusAnalytics"></section>
+        <section class="dashboard-panel top-clients-panel" id="topClientsDashboard"></section>
       </section>
 
       <section class="view" id="clientsView">
