@@ -497,7 +497,7 @@ function buildTopClients(clients, terminals) {
         name: terminalClientName(client),
         region: client.city || "",
         total,
-        availability: makePercent((counts.online || 0) + (counts.error || 0), total),
+        availability: makePercent(counts.online || 0, total),
         statuses: TERMINAL_STATUS_DEFS.map(status => ({
           ...status,
           count: counts[status.key] || 0,
@@ -520,8 +520,8 @@ function getAvailabilityHistory(db, currentStats) {
     createdAt: now.toISOString(),
     date: todayKey,
     total: currentStats.total,
-    available: currentStats.online + currentStats.error,
-    percent: makePercent(currentStats.online + currentStats.error, currentStats.total, 2)
+    available: currentStats.online,
+    percent: makePercent(currentStats.online, currentStats.total, 2)
   }];
 
   const dailyMap = new Map();
@@ -573,7 +573,7 @@ function recordAvailabilitySample(stats) {
     if (!stats?.total) return;
     const db = readDb();
     const now = new Date();
-    const available = Number(stats.online || 0) + Number(stats.error || 0);
+    const available = Number(stats.online || 0);
     const sample = {
       createdAt: now.toISOString(),
       date: now.toISOString().slice(0, 10),
@@ -630,7 +630,7 @@ function buildTerminalAnalyticsPayload(db, clients, sync, filters = {}) {
 
   const counts = statusCountsFromTerminals(flattened);
   const stats = terminalStatsFromCounts(counts, flattened.length);
-  const available = stats.online + stats.error;
+  const available = stats.online;
   const regions = [...new Set(clients.flatMap(client => (client.terminals || []).map(terminal => clientRegion(client, terminal))).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, "ru"));
 

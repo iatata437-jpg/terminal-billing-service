@@ -12,13 +12,13 @@ let activeViewerTerminalId = null;
 let serviceStatusDialogResolve = null;
 let vendotekClientOptions = [];
 let dashboardFiltersInitialized = false;
-const TERMINAL_STATUS_REFRESH_MS = 10000;
+const TERMINAL_STATUS_REFRESH_MS = 20000;
 const CLIENT_TERMINAL_VISIBLE_DAYS = 14;
 const API_PREFIX = window.location.pathname.startsWith("/terminal/") ? "/terminal" : "";
 
 const statusLabels = {
   online: "\u0412 \u0441\u0435\u0442\u0438",
-  error: "\u0412 \u0441\u0435\u0442\u0438 \u0441 \u043e\u0448\u0438\u0431\u043a\u043e\u0439",
+  error: "\u0421 \u043e\u0448\u0438\u0431\u043a\u043e\u0439",
   offline_recent: "\u041d\u0435 \u0432 \u0441\u0435\u0442\u0438 \u0434\u043e 24\u0447",
   offline_long: "\u041d\u0435 \u0432 \u0441\u0435\u0442\u0438",
   offline_stale: "\u041d\u0435 \u0432 \u0441\u0435\u0442\u0438 > 1 \u043c\u0435\u0441.",
@@ -287,7 +287,7 @@ function renderDashboard() {
         <div class="terminal-chart-info">
           <span>Доступность сети</span>
           <strong>${terminalStats.onlinePercent}%</strong>
-          <p>${terminalStats.online + terminalStats.error} / ${terminalStats.total} терминалов</p>
+          <p>${terminalStats.online} / ${terminalStats.total} терминалов</p>
           <div class="terminal-legend">
             ${terminalStats.segments.map(segment => `
               <span><i style="background: ${segment.color}"></i>${segment.shortLabel}: ${segment.value} (${segment.percent}%)</span>
@@ -312,7 +312,7 @@ function getTerminalStats() {
   const offlineRecent = Number(source.offlineRecent || 0);
   const offlineLong = Number(source.offlineLong || 0);
   const offlineStale = Number(source.offlineStale || 0);
-  const onlinePercent = total ? Math.round(((online + error) / total) * 100) : 0;
+  const onlinePercent = total ? Math.round((online / total) * 100) : 0;
   const segments = [
     { shortLabel: "\u0412 \u0441\u0435\u0442\u0438", value: online, color: "#16a34a" },
     { shortLabel: "\u0421 \u043e\u0448\u0438\u0431\u043a\u043e\u0439", value: error, color: "#f97316" },
@@ -338,7 +338,7 @@ function getTerminalStats() {
 
 function getDashboardAnalytics() {
   return dashboard.analytics || {
-    summary: { ...getTerminalStats(), available: getTerminalStats().online + getTerminalStats().error, availablePercent: getTerminalStats().onlinePercent },
+    summary: { ...getTerminalStats(), available: getTerminalStats().online, availablePercent: getTerminalStats().onlinePercent },
     filters: { clients: [], regions: [], statuses: [] },
     statuses: {},
     topClients: [],
@@ -503,7 +503,7 @@ function renderAvailabilityIntraday() {
     <div class="dashboard-panel-head">
       <div>
         <h3>Изменение доступности в течение дня</h3>
-        <p>Автообновление каждые 15 минут, текущий опрос каждые 10 секунд</p>
+        <p>Автообновление каждые 15 минут, текущий опрос каждые 20 секунд</p>
       </div>
       <span class="last-updated">Обновлено: ${formatDate(analytics.generatedAt || new Date())}</span>
     </div>
