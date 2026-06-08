@@ -369,6 +369,87 @@ function renderDashboardFilterOptions() {
   clientSelect.value = selectedClient;
   regionSelect.value = selectedRegion;
   statusSelect.value = selectedStatus;
+  syncDashboardCustomSelects();
+}
+
+function getSelectLabel(select) {
+  return select.options[select.selectedIndex]?.textContent || select.options[0]?.textContent || "";
+}
+
+function closeCustomSelect(root, animated = true) {
+  if (!root || !root.classList.contains("is-open")) return;
+  const panel = root.querySelector(".custom-select-panel");
+  root.classList.remove("is-open");
+  root.querySelector(".custom-select-button")?.setAttribute("aria-expanded", "false");
+  if (!animated || !panel) return;
+  panel.classList.add("is-closing");
+  window.setTimeout(() => panel.classList.remove("is-closing"), 170);
+}
+
+function closeOtherCustomSelects(activeRoot = null) {
+  document.querySelectorAll(".custom-select.is-open").forEach(root => {
+    if (root !== activeRoot) closeCustomSelect(root);
+  });
+}
+
+function syncCustomSelect(select) {
+  if (!select) return;
+  select.classList.add("native-select-hidden");
+  let root = select.nextElementSibling;
+  if (!root?.classList?.contains("custom-select")) {
+    root = document.createElement("div");
+    root.className = "custom-select";
+    root.innerHTML = `
+      <button type="button" class="custom-select-button" aria-haspopup="listbox" aria-expanded="false">
+        <span></span>
+        <i aria-hidden="true"></i>
+      </button>
+      <div class="custom-select-panel" role="listbox"></div>
+    `;
+    select.insertAdjacentElement("afterend", root);
+  }
+
+  const button = root.querySelector(".custom-select-button");
+  const label = button.querySelector("span");
+  const panel = root.querySelector(".custom-select-panel");
+  label.textContent = getSelectLabel(select);
+  panel.innerHTML = [...select.options].map(option => `
+    <button
+      type="button"
+      class="custom-select-option${option.value === select.value ? " is-selected" : ""}"
+      data-custom-select-value="${escapeAttr(option.value)}"
+      role="option"
+      aria-selected="${option.value === select.value ? "true" : "false"}"
+    >${escapeHtml(option.textContent)}</button>
+  `).join("");
+}
+
+function syncDashboardCustomSelects() {
+  [
+    "#dashboardClientFilter",
+    "#dashboardRegionFilter",
+    "#dashboardStatusFilter",
+    "#dashboardRangeFilter"
+  ].forEach(selector => syncCustomSelect(document.querySelector(selector)));
+}
+
+function toggleCustomSelect(root) {
+  if (!root) return;
+  const isOpen = root.classList.contains("is-open");
+  closeOtherCustomSelects(root);
+  root.classList.toggle("is-open", !isOpen);
+  root.querySelector(".custom-select-button")?.setAttribute("aria-expanded", String(!isOpen));
+  root.querySelector(".custom-select-panel")?.classList.remove("is-closing");
+}
+
+function chooseCustomSelectOption(optionButton) {
+  const root = optionButton.closest(".custom-select");
+  const select = root?.previousElementSibling;
+  if (!select) return;
+  select.value = optionButton.dataset.customSelectValue || "";
+  syncCustomSelect(select);
+  closeCustomSelect(root);
+  select.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function renderAvailability7Days() {
@@ -565,7 +646,7 @@ function openStatusList(statusKey) {
       <div class="table-wrap status-list-table">
         <table>
           <thead>
-            <tr><th>Клиент</th><th>Регион</th><th>Кол-во</th><th>%</th></tr>
+            <tr><th>Клиент</th><th>Регион</th><th>Кол-во</th><th>%</th><th>Серийные номера</th></tr>
           </thead>
           <tbody>
             ${(block.clients || []).map(row => `
@@ -574,8 +655,13 @@ function openStatusList(statusKey) {
                 <td>${escapeHtml(row.region || "")}</td>
                 <td>${row.count}</td>
                 <td>${row.percent}%</td>
+                <td>
+                  <div class="serial-list">
+                    ${(row.serialNumbers || []).map(serial => `<span>${escapeHtml(serial)}</span>`).join("") || "<span>не указан</span>"}
+                  </div>
+                </td>
               </tr>
-            `).join("") || `<tr><td colspan="4">Нет данных</td></tr>`}
+            `).join("") || `<tr><td colspan="5">Нет данных</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -2055,8 +2141,25 @@ document.querySelector("#qrDialog").addEventListener("close", stopQrPolling);
 document.querySelector("#paymentForm").addEventListener("submit", submitPayment);
 document.querySelector("#clientForm").addEventListener("submit", submitClient);
 document.querySelector("#documentForm").addEventListener("submit", submitDocument);
+syncDashboardCustomSelects();
 
 document.addEventListener("click", event => {
+  const customSelectButton = event.target.closest(".custom-select-button");
+  if (customSelectButton) {
+    toggleCustomSelect(customSelectButton.closest(".custom-select"));
+    return;
+  }
+
+  const customSelectOption = event.target.closest("[data-custom-select-value]");
+  if (customSelectOption) {
+    chooseCustomSelectOption(customSelectOption);
+    return;
+  }
+
+  if (!event.target.closest(".custom-select")) {
+    closeOtherCustomSelects();
+  }
+
   const tmsOption = event.target.closest("[data-tms-option]");
   if (tmsOption) {
     selectVendotekClient(tmsOption.dataset.tmsOption);
@@ -2176,6 +2279,12 @@ document.addEventListener("click", event => {
   const qrButton = event.target.closest("[data-qr]");
   if (qrButton) {
     openQrPayment(qrButton.dataset.qr);
+  }
+});
+
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    closeOtherCustomSelects();
   }
 });
 

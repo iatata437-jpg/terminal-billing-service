@@ -457,9 +457,14 @@ function buildStatusBreakdown(clients, terminals, total) {
         clientId: key,
         clientName: item.clientName,
         region: item.region,
-        count: 0
+        count: 0,
+        serialNumbers: []
       };
       existing.count += 1;
+      const serial = item.serialNumber || item.serial || item.tid || item.id || "";
+      if (serial && !existing.serialNumbers.includes(serial)) {
+        existing.serialNumbers.push(serial);
+      }
       byClient.set(key, existing);
     }
     const rows = [...byClient.values()]
