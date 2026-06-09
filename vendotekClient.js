@@ -316,6 +316,7 @@ function normalizeTerminal(unit, orgName, clientName) {
     status,
     rawStatus: status,
     errorTags: getErrorTags(unit),
+    errorDetails: getErrorDetails(unit),
     lastSeen: normalizeLastSeen(unit.last_seen_at),
     clientOrg: orgName,
     clientDisplayName: clientName
@@ -341,29 +342,72 @@ function normalizeStatus(unit) {
 }
 
 function getErrorTags(unit) {
-  const modules = flattenModules(unit.modules || []);
   const tags = new Set();
-  if (modules.some(module => ["fatal", "error", "warning"].includes(String(module.status || "").toLowerCase()))) {
+  if (getErrorDetails(unit).length) {
     tags.add("MODULE");
   }
-  if (hasAcqMarker(modules)) tags.add("ACQ");
+  if (getErrorDetails(unit).some(detail => detail.code === "ACQ")) tags.add("ACQ");
   return [...tags];
+}
+
+function getErrorDetails(unit) {
+  const modules = flattenModules(unit.modules || []);
+  const details = [];
+  for (const module of modules) {
+    const status = String(module.status || "").trim().toLowerCase();
+    const isBadStatus = ["fatal", "error", "warning"].includes(status);
+    const isBadAcq = isAcqModule(module) && Boolean(status && !["ok", "disabled"].includes(status));
+    if (!isBadStatus && !isBadAcq) continue;
+    const code = normalizeErrorCode(module);
+    const text = [
+      module.text,
+      module.full_name && module.full_name !== module.name ? module.full_name : "",
+      status
+    ].filter(Boolean).join(" · ");
+    details.push({
+      code,
+      status: status || "error",
+      text: text || code,
+      module: module.name || module.id || code
+    });
+  }
+  return uniqueErrorDetails(details);
+}
+
+function normalizeErrorCode(module) {
+  if (isAcqModule(module)) return "ACQ";
+  return String(module.name || module.id || "MODULE")
+    .replace(/^vending_/i, "")
+    .trim()
+    .toUpperCase() || "MODULE";
+}
+
+function uniqueErrorDetails(details) {
+  const map = new Map();
+  for (const detail of details) {
+    const key = `${detail.code}:${detail.status}:${detail.text}`;
+    if (!map.has(key)) map.set(key, detail);
+  }
+  return [...map.values()];
 }
 
 function hasAcqMarker(modules) {
   return modules.some(module => {
-    const moduleValues = [
-      module.id,
-      module.name,
-      module.full_name
-    ].map(value => String(value || "").trim().toUpperCase());
-    const isAcqModule = moduleValues.includes("ACQ")
-      || moduleValues.includes("VENDING_ACQ")
-      || moduleValues.includes("ACQUIRING");
-    if (!isAcqModule) return false;
+    if (!isAcqModule(module)) return false;
     const status = String(module.status || "").trim().toLowerCase();
     return Boolean(status && !["ok", "disabled"].includes(status));
   });
+}
+
+function isAcqModule(module) {
+  const moduleValues = [
+    module.id,
+    module.name,
+    module.full_name
+  ].map(value => String(value || "").trim().toUpperCase());
+  return moduleValues.includes("ACQ")
+    || moduleValues.includes("VENDING_ACQ")
+    || moduleValues.includes("ACQUIRING");
 }
 
 function getOnlineGraceMs() {

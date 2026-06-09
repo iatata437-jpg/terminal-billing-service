@@ -458,12 +458,21 @@ function buildStatusBreakdown(clients, terminals, total) {
         clientName: item.clientName,
         region: item.region,
         count: 0,
-        serialNumbers: []
+        serialNumbers: [],
+        terminalErrors: []
       };
       existing.count += 1;
       const serial = item.serialNumber || item.serial || item.tid || item.id || "";
       if (serial && !existing.serialNumbers.includes(serial)) {
         existing.serialNumbers.push(serial);
+      }
+      if (item.status === "error") {
+        existing.terminalErrors.push({
+          serialNumber: serial || "не указан",
+          errors: (item.errorDetails || []).length
+            ? item.errorDetails
+            : (item.errorTags || []).map(tag => ({ code: tag, status: "error", text: tag, module: tag }))
+        });
       }
       byClient.set(key, existing);
     }

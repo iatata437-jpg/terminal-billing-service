@@ -646,7 +646,7 @@ function openStatusList(statusKey) {
       <div class="table-wrap status-list-table">
         <table>
           <thead>
-            <tr><th>Клиент</th><th>Регион</th><th>Кол-во</th><th>%</th><th>Серийные номера</th></tr>
+            <tr><th>Клиент</th><th>Регион</th><th>Кол-во</th><th>%</th><th>Серийные номера</th><th>Ошибки</th></tr>
           </thead>
           <tbody>
             ${(block.clients || []).map(row => `
@@ -660,14 +660,37 @@ function openStatusList(statusKey) {
                     ${(row.serialNumbers || []).map(serial => `<span>${escapeHtml(serial)}</span>`).join("") || "<span>не указан</span>"}
                   </div>
                 </td>
+                <td>
+                  <div class="error-list">
+                    ${renderTerminalErrors(row)}
+                  </div>
+                </td>
               </tr>
-            `).join("") || `<tr><td colspan="5">Нет данных</td></tr>`}
+            `).join("") || `<tr><td colspan="6">Нет данных</td></tr>`}
           </tbody>
         </table>
       </div>
     </form>
   `;
   dialog.showModal();
+}
+
+function renderTerminalErrors(row) {
+  const terminalErrors = row.terminalErrors || [];
+  if (!terminalErrors.length) return `<span class="muted-text">—</span>`;
+  return terminalErrors.map(item => {
+    const errors = item.errors?.length ? item.errors : [{ code: "Ошибка", status: "error", text: "Ошибка" }];
+    return `
+      <span class="terminal-error-chip">
+        <strong>${escapeHtml(item.serialNumber || "не указан")}</strong>
+        ${errors.map(error => `
+          <em title="${escapeAttr(error.text || error.code)}">
+            ${escapeHtml(error.code || "Ошибка")}${error.status ? `: ${escapeHtml(error.status)}` : ""}
+          </em>
+        `).join("")}
+      </span>
+    `;
+  }).join("");
 }
 
 function exportDashboardAnalytics() {
