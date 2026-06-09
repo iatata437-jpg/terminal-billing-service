@@ -6,6 +6,9 @@ let terminalStatusTimer = null;
 let terminalStatusRefreshInFlight = false;
 let clientTerminalsRefreshInFlight = false;
 let clientTransactionsRefreshInFlight = false;
+let clientTransactionsLoadingClientId = null;
+let clientTransactionsRequestSeq = 0;
+let clientReportRequestSeq = 0;
 let activeClientId = null;
 let activeViewerClientId = null;
 let activeViewerTerminalId = null;
@@ -911,6 +914,23 @@ function setDefaultTransactionDates() {
   }
 }
 
+function resetClientFinancePanels() {
+  clientTransactionsRequestSeq += 1;
+  clientReportRequestSeq += 1;
+  clientTransactionsRefreshInFlight = false;
+  clientTransactionsLoadingClientId = null;
+  const summary = document.querySelector("#transactionSummary");
+  const table = document.querySelector("#transactionsTable");
+  const report = document.querySelector("#reportResult");
+  if (summary) summary.innerHTML = "";
+  if (table) {
+    table.innerHTML = `<tr><td colspan="7"><div class="empty-state">Откройте вкладку транзакций, чтобы загрузить данные клиента</div></td></tr>`;
+  }
+  if (report) {
+    report.innerHTML = `<div class="empty-state">Выберите период и сформируйте отчет по этому клиенту</div>`;
+  }
+}
+
 function showClientTab(tabName) {
   document.querySelectorAll("[data-client-tab]").forEach(button => {
     button.classList.toggle("active", button.dataset.clientTab === tabName);
@@ -990,6 +1010,7 @@ async function openClientDetail(clientId) {
 
   activeClientId = clientId;
   setDefaultTransactionDates();
+  resetClientFinancePanels();
   showClientTab("terminals");
   document.querySelector("#clientDetailTitle").textContent = client.name;
   document.querySelector("#clientDetailMeta").textContent = [
@@ -1005,6 +1026,7 @@ async function openClientDetail(clientId) {
 
   try {
     const payload = await requestJson(`/api/clients/${encodeURIComponent(clientId)}/terminals`);
+    if (activeClientId !== clientId) return;
     const loadedClient = payload.client;
     const index = dashboard.clients.findIndex(item => item.id === clientId);
     if (index !== -1) {
@@ -1035,14 +1057,16 @@ async function openClientDetail(clientId) {
 }
 
 async function refreshActiveClientTerminals() {
-  if (!activeClientId || clientTerminalsRefreshInFlight) return;
+  const requestClientId = activeClientId;
+  if (!requestClientId || clientTerminalsRefreshInFlight) return;
   if (document.querySelector("#clientDetailView")?.classList.contains("active") !== true) return;
 
   clientTerminalsRefreshInFlight = true;
   try {
-    const payload = await requestJson(`/api/clients/${encodeURIComponent(activeClientId)}/terminals`);
+    const payload = await requestJson(`/api/clients/${encodeURIComponent(requestClientId)}/terminals`);
+    if (activeClientId !== requestClientId) return;
     const loadedClient = payload.client;
-    const index = dashboard.clients.findIndex(item => item.id === activeClientId);
+    const index = dashboard.clients.findIndex(item => item.id === requestClientId);
     if (index !== -1) {
       dashboard.clients[index] = loadedClient;
     }
@@ -1113,8 +1137,12 @@ function renderDocumentLink(document) {
 }
 
 async function loadClientTransactions(force = false, silent = false) {
-  if (!activeClientId || clientTransactionsRefreshInFlight) return;
+  const requestClientId = activeClientId;
+  if (!requestClientId) return;
+  if (clientTransactionsRefreshInFlight && clientTransactionsLoadingClientId === requestClientId) return;
+  const requestSeq = ++clientTransactionsRequestSeq;
   clientTransactionsRefreshInFlight = true;
+  clientTransactionsLoadingClientId = requestClientId;
   setDefaultTransactionDates();
   const from = document.querySelector("#transactionFrom").value;
   const to = document.querySelector("#transactionTo").value;
@@ -1123,15 +1151,19 @@ async function loadClientTransactions(force = false, silent = false) {
   }
 
   try {
-    const payload = await requestJson(`/api/clients/${encodeURIComponent(activeClientId)}/transactions?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${force ? "&refresh=1&full=1" : ""}`);
+    const payload = await requestJson(`/api/clients/${encodeURIComponent(requestClientId)}/transactions?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${force ? "&refresh=1&full=1" : ""}`);
+    if (activeClientId !== requestClientId || requestSeq !== clientTransactionsRequestSeq) return;
     renderTransactionSummary(payload.report, payload.sync);
     renderTransactions(payload.transactions || []);
   } catch (error) {
-    if (!silent) {
+    if (!silent && activeClientId === requestClientId && requestSeq === clientTransactionsRequestSeq) {
       document.querySelector("#transactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state error">${escapeHtml(error.message)}</div></td></tr>`;
     }
   } finally {
-    clientTransactionsRefreshInFlight = false;
+    if (clientTransactionsLoadingClientId === requestClientId) {
+      clientTransactionsRefreshInFlight = false;
+      clientTransactionsLoadingClientId = null;
+    }
   }
 }
 
@@ -1196,17 +1228,22 @@ function renderTransactions(transactions) {
 }
 
 async function buildClientReport(force = false) {
-  if (!activeClientId) return;
+  const requestClientId = activeClientId;
+  if (!requestClientId) return;
+  const requestSeq = ++clientReportRequestSeq;
   setDefaultTransactionDates();
   const from = document.querySelector("#reportFrom").value;
   const to = document.querySelector("#reportTo").value;
   document.querySelector("#reportResult").innerHTML = `<div class="loader">Формируем отчет...</div>`;
 
   try {
-    const payload = await requestJson(`/api/clients/${encodeURIComponent(activeClientId)}/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${force ? "&refresh=1&full=1" : ""}`);
+    const payload = await requestJson(`/api/clients/${encodeURIComponent(requestClientId)}/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${force ? "&refresh=1&full=1" : ""}`);
+    if (activeClientId !== requestClientId || requestSeq !== clientReportRequestSeq) return;
     renderReport(payload.report, payload.transactions || []);
   } catch (error) {
-    document.querySelector("#reportResult").innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
+    if (activeClientId === requestClientId && requestSeq === clientReportRequestSeq) {
+      document.querySelector("#reportResult").innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
+    }
   }
 }
 
