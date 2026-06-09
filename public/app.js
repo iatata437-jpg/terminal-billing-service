@@ -1176,6 +1176,7 @@ function refreshActiveClientTransactions() {
 function renderTransactionSummary(report, sync) {
   const totals = report?.totals || {};
   document.querySelector("#transactionSummary").innerHTML = `
+    ${renderTransactionSyncWarning(sync)}
     <article>
       <span>Операций</span>
       <strong>${Number(totals.count || 0)}</strong>
@@ -1196,6 +1197,19 @@ function renderTransactionSummary(report, sync) {
       <span>Обновлено</span>
       <strong>${sync?.lastSyncAt ? formatDate(sync.lastSyncAt) : "-"}</strong>
     </article>
+  `;
+}
+
+function renderTransactionSyncWarning(sync) {
+  if (!sync?.maxPagesReached) return "";
+  const coverage = sync.coverage || {};
+  const coverageText = [coverage.from ? formatDate(coverage.from) : "", coverage.to ? formatDate(coverage.to) : ""]
+    .filter(Boolean)
+    .join(" - ");
+  return `
+    <div class="sync-status sync-status--warning report-sync-warning">
+      Vendotek еще догружает большой объем чеков${coverageText ? `. Сейчас загружен период: ${escapeHtml(coverageText)}` : ""}. Нажмите обновить еще раз или выберите меньший период.
+    </div>
   `;
 }
 
@@ -1239,7 +1253,7 @@ async function buildClientReport(force = false) {
   try {
     const payload = await requestJson(`/api/clients/${encodeURIComponent(requestClientId)}/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${force ? "&refresh=1&full=1" : ""}`);
     if (activeClientId !== requestClientId || requestSeq !== clientReportRequestSeq) return;
-    renderReport(payload.report, payload.transactions || []);
+    renderReport(payload.report, payload.transactions || [], payload.sync);
   } catch (error) {
     if (activeClientId === requestClientId && requestSeq === clientReportRequestSeq) {
       document.querySelector("#reportResult").innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
@@ -1247,10 +1261,11 @@ async function buildClientReport(force = false) {
   }
 }
 
-function renderReport(report, transactions) {
+function renderReport(report, transactions, sync = null) {
   const totals = report?.totals || {};
   const rows = report?.byTerminal || [];
   document.querySelector("#reportResult").innerHTML = `
+    ${renderTransactionSyncWarning(sync)}
     <div class="report-summary report-summary-large">
       <article><span>Период</span><strong>${escapeHtml(report?.period?.from || "")} - ${escapeHtml(report?.period?.to || "")}</strong></article>
       <article><span>Транзакций</span><strong>${Number(totals.count || 0)}</strong></article>

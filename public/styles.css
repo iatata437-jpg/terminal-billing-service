@@ -1551,6 +1551,11 @@ tr:last-child td {
   margin-bottom: 14px;
 }
 
+.report-sync-warning {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 .report-summary article {
   min-height: 74px;
   padding: 14px;

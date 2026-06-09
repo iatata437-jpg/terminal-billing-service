@@ -18,6 +18,8 @@ const CACHE_TTL_MS = Number(process.env.VENDOTEK_CACHE_TTL_MS || 5 * 60 * 1000);
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || process.env.VENDOTEK_EMAIL || "dr.carter84@gmail.com").toLowerCase();
 const BEPAY_QR_STATUS_POLL_MS = Number(process.env.BEPAY_QR_STATUS_POLL_MS || 10_000);
 const BEPAY_QR_STATUS_LOOKBACK_MS = Number(process.env.BEPAY_QR_STATUS_LOOKBACK_MS || 24 * 60 * 60 * 1000);
+const VENDOTEK_TRANSACTION_DEFAULT_PAGES = Number(process.env.VENDOTEK_TRANSACTION_DEFAULT_PAGES || 20);
+const VENDOTEK_TRANSACTION_RANGE_PAGES = Number(process.env.VENDOTEK_TRANSACTION_RANGE_PAGES || 250);
 
 const BILLING_MODES = {
   rental: { label: "Аренда", price: 1200 },
@@ -1275,6 +1277,38 @@ function normalizeVendotekTransaction(raw, clientId, terminalsByUnit = new Map()
   };
 }
 
+function getTransactionTime(transaction) {
+  const time = Date.parse(transaction?.occurredAt || "");
+  return Number.isFinite(time) ? time : null;
+}
+
+function getRawVendotekTransactionTime(raw) {
+  const payments = Array.isArray(raw?.payment) ? raw.payment : [];
+  const mainPayment = payments[0] || {};
+  const time = Date.parse(mainPayment.pos_localtime_at || raw?.pos_localtime_at || "");
+  return Number.isFinite(time) ? time : null;
+}
+
+function getTransactionCoverage(transactions = []) {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const transaction of transactions) {
+    const time = getTransactionTime(transaction);
+    if (time == null) continue;
+    min = Math.min(min, time);
+    max = Math.max(max, time);
+  }
+  return {
+    min: min === Infinity ? null : min,
+    max: max === -Infinity ? null : max
+  };
+}
+
+function coversDateRange(coverage, range) {
+  if (!range || coverage.min == null || coverage.max == null) return false;
+  return coverage.min <= range.from.getTime() && coverage.max >= range.to.getTime();
+}
+
 async function syncClientTransactionsFromVendotek(db, session, clientId, options = {}) {
   const localClient = db.clients.find(client => client.id === clientId);
   if (!localClient) {
@@ -1292,36 +1326,72 @@ async function syncClientTransactionsFromVendotek(db, session, clientId, options
   const api = createVendotekClient();
   const syncKey = localClient.id;
   const syncState = db.vendotekTransactionSync[syncKey] || {};
-  let minId = options.full ? 0 : Number(syncState.nextMinId || 0);
+  const range = options.range || null;
+  const existingTransactions = db.vendotekTransactions[syncKey] || [];
+  const initialCoverage = getTransactionCoverage(existingTransactions);
+  let minId = options.full && !existingTransactions.length ? 0 : Number(syncState.nextMinId || 0);
   let restarted = minId === 0;
   let fetched = 0;
   let maxChangeId = Number(syncState.maxChangeId || 0);
+  let coverageMin = initialCoverage.min;
+  let coverageMax = initialCoverage.max;
 
   db.vendotekTransactions[syncKey] ||= [];
   const byId = new Map(db.vendotekTransactions[syncKey].map(item => [String(item.vendotekId), item]));
+  const maxPages = Math.max(1, Number(options.maxPages || (range ? VENDOTEK_TRANSACTION_RANGE_PAGES : VENDOTEK_TRANSACTION_DEFAULT_PAGES)));
 
-  for (let page = 0; page < 20; page += 1) {
+  if (range && coversDateRange({ min: coverageMin, max: coverageMax }, range) && !options.force) {
+    return {
+      client: localClient,
+      transactions: db.vendotekTransactions[syncKey],
+      sync: {
+        ...(db.vendotekTransactionSync[syncKey] || { tms, lastSyncAt: null, lastFetched: 0 }),
+        coverage: {
+          from: coverageMin == null ? "" : new Date(coverageMin).toISOString(),
+          to: coverageMax == null ? "" : new Date(coverageMax).toISOString()
+        },
+        rangeCovered: true,
+        maxPagesReached: false
+      }
+    };
+  }
+
+  for (let page = 0; page < maxPages; page += 1) {
     const payload = await api.fetchVends(tms, { minId, restarted });
     const items = Array.isArray(payload?.items) ? payload.items : [];
     for (const item of items) {
       const normalized = normalizeVendotekTransaction(item, localClient.id, terminalsByUnit);
       byId.set(String(item.id), normalized);
       maxChangeId = Math.max(maxChangeId, Number(item.change_id || 0));
+      const time = getTransactionTime(normalized) ?? getRawVendotekTransactionTime(item);
+      if (time != null) {
+        coverageMin = coverageMin == null ? time : Math.min(coverageMin, time);
+        coverageMax = coverageMax == null ? time : Math.max(coverageMax, time);
+      }
     }
     fetched += items.length;
     if (payload?.next_id == null) break;
     minId = Number(payload.next_id);
     restarted = false;
+    if (range && coversDateRange({ min: coverageMin, max: coverageMax }, range)) break;
   }
 
   db.vendotekTransactions[syncKey] = Array.from(byId.values())
     .sort((a, b) => new Date(b.occurredAt) - new Date(a.occurredAt));
+  const finalCoverage = getTransactionCoverage(db.vendotekTransactions[syncKey]);
+  const rangeCovered = range ? coversDateRange(finalCoverage, range) : null;
   db.vendotekTransactionSync[syncKey] = {
     tms,
     nextMinId: maxChangeId ? maxChangeId + 1 : minId,
     maxChangeId,
     lastSyncAt: new Date().toISOString(),
-    lastFetched: fetched
+    lastFetched: fetched,
+    coverage: {
+      from: finalCoverage.min == null ? "" : new Date(finalCoverage.min).toISOString(),
+      to: finalCoverage.max == null ? "" : new Date(finalCoverage.max).toISOString()
+    },
+    rangeCovered,
+    maxPagesReached: Boolean(range && fetched > 0 && !rangeCovered)
   };
   return {
     client: localClient,
@@ -2080,7 +2150,8 @@ async function handleApi(req, res, url) {
       const range = parseDateRange(url);
       const synced = await syncClientTransactionsFromVendotek(db, session, clientId, {
         force: url.searchParams.get("refresh") === "1",
-        full: url.searchParams.get("full") === "1"
+        full: url.searchParams.get("full") === "1",
+        range
       });
       const transactions = filterTransactionsByDate(synced.transactions, range);
       writeDb(db);
@@ -2100,12 +2171,13 @@ async function handleApi(req, res, url) {
       const range = parseDateRange(url);
       const synced = await syncClientTransactionsFromVendotek(db, session, clientId, {
         force: url.searchParams.get("refresh") === "1",
-        full: url.searchParams.get("full") === "1"
+        full: url.searchParams.get("full") === "1",
+        range
       });
       const transactions = filterTransactionsByDate(synced.transactions, range);
       writeDb(db);
       return sendJson(res, 200, {
-        transactions,
+        transactions: [],
         sync: synced.sync,
         report: buildTransactionReport(transactions, range)
       });

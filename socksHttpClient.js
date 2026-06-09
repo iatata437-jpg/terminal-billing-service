@@ -40,7 +40,7 @@ function requestTextWithCurl(url, options = {}, config = {}) {
   args.push(url);
 
   return new Promise((resolve, reject) => {
-    execFile("curl", args, { encoding: "utf8", maxBuffer: 25 * 1024 * 1024 }, (error, stdout, stderr) => {
+    execFile("curl", args, { encoding: "utf8", maxBuffer: 100 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error) {
         reject(new Error((stderr || error.message || "curl request failed").trim()));
         return;
