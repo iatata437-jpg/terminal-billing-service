@@ -120,10 +120,10 @@ class VendotekClient {
 
         for (const unit of units || []) {
           const key = String(unit.unit_id || unit.sn || unit.tid || cryptoSafeId(unit));
-          byId.set(key, {
+          byId.set(key, mergeUnitRecords(byId.get(key), {
             ...unit,
             organization: unit.owned_by || unit.organization || orgName
-          });
+          }));
         }
       }
     }
@@ -285,6 +285,25 @@ class VendotekClient {
   }
 }
 
+function mergeUnitRecords(existing, next) {
+  if (!existing) return next;
+  const existingModules = flattenModules(existing.modules || []);
+  const nextModules = flattenModules(next.modules || []);
+  const base = existingModules.length > nextModules.length ? existing : next;
+  const extra = base === existing ? next : existing;
+  return {
+    ...extra,
+    ...base,
+    modules: base.modules?.length ? base.modules : (extra.modules || []),
+    address: base.address || extra.address,
+    location_name: base.location_name || extra.location_name,
+    city: base.city || extra.city,
+    last_seen_at: base.last_seen_at ?? extra.last_seen_at,
+    owned_by: base.owned_by || extra.owned_by,
+    organization: base.organization || extra.organization
+  };
+}
+
 function normalizeTerminal(unit, orgName, clientName) {
   const status = normalizeStatus(unit);
   return {
@@ -296,6 +315,7 @@ function normalizeTerminal(unit, orgName, clientName) {
     city: unit.city || "",
     status,
     rawStatus: status,
+    errorTags: getErrorTags(unit),
     lastSeen: normalizeLastSeen(unit.last_seen_at),
     clientOrg: orgName,
     clientDisplayName: clientName
@@ -303,7 +323,8 @@ function normalizeTerminal(unit, orgName, clientName) {
 }
 
 function normalizeStatus(unit) {
-  const statuses = flattenModules(unit.modules || [])
+  const modules = flattenModules(unit.modules || []);
+  const statuses = modules
     .map(module => String(module.status || "").toLowerCase())
     .filter(Boolean);
 
@@ -312,10 +333,37 @@ function normalizeStatus(unit) {
   const monthMs = 30 * dayMs;
   const isOnline = offlineMs <= getOnlineGraceMs();
   const hasError = statuses.some(status => ["fatal", "error", "warning"].includes(status));
-  if (isOnline) return hasError ? "error" : "online";
+  const hasAcqError = hasAcqMarker(modules);
+  if (isOnline) return hasError || hasAcqError ? "error" : "online";
   if (offlineMs >= monthMs) return "offline_stale";
   if (offlineMs > dayMs) return "offline_long";
   return "offline_recent";
+}
+
+function getErrorTags(unit) {
+  const modules = flattenModules(unit.modules || []);
+  const tags = new Set();
+  if (modules.some(module => ["fatal", "error", "warning"].includes(String(module.status || "").toLowerCase()))) {
+    tags.add("MODULE");
+  }
+  if (hasAcqMarker(modules)) tags.add("ACQ");
+  return [...tags];
+}
+
+function hasAcqMarker(modules) {
+  return modules.some(module => {
+    const moduleValues = [
+      module.id,
+      module.name,
+      module.full_name
+    ].map(value => String(value || "").trim().toUpperCase());
+    const isAcqModule = moduleValues.includes("ACQ")
+      || moduleValues.includes("VENDING_ACQ")
+      || moduleValues.includes("ACQUIRING");
+    if (!isAcqModule) return false;
+    const status = String(module.status || "").trim().toLowerCase();
+    return Boolean(status && !["ok", "disabled"].includes(status));
+  });
 }
 
 function getOnlineGraceMs() {
