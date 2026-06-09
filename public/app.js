@@ -60,12 +60,6 @@ const formatDateOnly = date => {
   return value.toISOString().slice(0, 10);
 };
 
-const formatDateTimeLocal = date => {
-  const value = new Date(date);
-  value.setMinutes(value.getMinutes() - value.getTimezoneOffset());
-  return value.toISOString().slice(0, 16);
-};
-
 const transactionStatusLabels = {
   approved: "Одобрено",
   pending: "В обработке",
@@ -1158,12 +1152,10 @@ function findClientTerminal(clientId, terminalId) {
 
 function setDefaultTerminalTransactionDates() {
   const now = new Date();
-  const from = new Date(now);
-  from.setDate(from.getDate() - 1);
   const fromInput = document.querySelector("#terminalTransactionFrom");
   const toInput = document.querySelector("#terminalTransactionTo");
-  if (fromInput) fromInput.value = formatDateTimeLocal(from);
-  if (toInput) toInput.value = formatDateTimeLocal(now);
+  if (fromInput) fromInput.value = formatDateOnly(now);
+  if (toInput) toInput.value = formatDateOnly(now);
 }
 
 function openTerminalTransactions(clientId, terminalId) {
