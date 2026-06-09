@@ -1207,11 +1207,11 @@ async function loadTerminalTransactions(force = true) {
     terminalId: terminal.id || "",
     unitId: terminal.unitId || "",
     serialNumber: terminal.serialNumber || "",
-    tid: terminal.tid || ""
+    tid: terminal.tid || "",
+    quick: "1"
   });
   if (force) {
     params.set("refresh", "1");
-    params.set("full", "1");
   }
 
   try {

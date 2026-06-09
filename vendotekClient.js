@@ -207,7 +207,7 @@ class VendotekClient {
 
   async requestJson(path, options = {}) {
     const url = new URL(path, this.host);
-    const timeoutMs = Math.max(1000, Number(process.env.VENDOTEK_REQUEST_TIMEOUT_MS || 5000));
+    const timeoutMs = Math.max(1000, Number(process.env.VENDOTEK_REQUEST_TIMEOUT_MS || 30000));
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     timeout.unref?.();

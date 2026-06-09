@@ -20,6 +20,7 @@ const BEPAY_QR_STATUS_POLL_MS = Number(process.env.BEPAY_QR_STATUS_POLL_MS || 10
 const BEPAY_QR_STATUS_LOOKBACK_MS = Number(process.env.BEPAY_QR_STATUS_LOOKBACK_MS || 24 * 60 * 60 * 1000);
 const VENDOTEK_TRANSACTION_DEFAULT_PAGES = Number(process.env.VENDOTEK_TRANSACTION_DEFAULT_PAGES || 20);
 const VENDOTEK_TRANSACTION_RANGE_PAGES = Number(process.env.VENDOTEK_TRANSACTION_RANGE_PAGES || 250);
+const VENDOTEK_TRANSACTION_QUICK_PAGES = Number(process.env.VENDOTEK_TRANSACTION_QUICK_PAGES || 1);
 
 const BILLING_MODES = {
   rental: { label: "Аренда", price: 1200 },
@@ -1348,7 +1349,7 @@ async function syncClientTransactionsFromVendotek(db, session, clientId, options
 
   db.vendotekTransactions[syncKey] ||= [];
   const byId = new Map(db.vendotekTransactions[syncKey].map(item => [String(item.vendotekId), item]));
-  const maxPages = Math.max(1, Number(options.maxPages || (range ? VENDOTEK_TRANSACTION_RANGE_PAGES : VENDOTEK_TRANSACTION_DEFAULT_PAGES)));
+  const maxPages = Math.max(1, Number(options.maxPages || (options.quick ? VENDOTEK_TRANSACTION_QUICK_PAGES : (range ? VENDOTEK_TRANSACTION_RANGE_PAGES : VENDOTEK_TRANSACTION_DEFAULT_PAGES))));
 
   if (range && coversDateRange({ min: coverageMin, max: coverageMax }, range) && !options.force) {
     return {
@@ -2178,7 +2179,8 @@ async function handleApi(req, res, url) {
       const synced = await syncClientTransactionsFromVendotek(db, session, clientId, {
         force: url.searchParams.get("refresh") === "1",
         full: url.searchParams.get("full") === "1",
-        range
+        range,
+        quick: url.searchParams.get("quick") === "1"
       });
       const datedTransactions = filterTransactionsByDate(synced.transactions, range);
       const transactions = filterTransactionsByTerminal(datedTransactions, {
