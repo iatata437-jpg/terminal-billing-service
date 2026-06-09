@@ -21,6 +21,7 @@ const BEPAY_QR_STATUS_LOOKBACK_MS = Number(process.env.BEPAY_QR_STATUS_LOOKBACK_
 const VENDOTEK_TRANSACTION_DEFAULT_PAGES = Number(process.env.VENDOTEK_TRANSACTION_DEFAULT_PAGES || 20);
 const VENDOTEK_TRANSACTION_RANGE_PAGES = Number(process.env.VENDOTEK_TRANSACTION_RANGE_PAGES || 250);
 const VENDOTEK_TRANSACTION_QUICK_PAGES = Number(process.env.VENDOTEK_TRANSACTION_QUICK_PAGES || 1);
+const VENDOTEK_TRANSACTION_BACKGROUND_PAGES = Number(process.env.VENDOTEK_TRANSACTION_BACKGROUND_PAGES || 60);
 
 const BILLING_MODES = {
   rental: { label: "Аренда", price: 1200 },
@@ -42,6 +43,7 @@ const vendotekOrgCache = {
   promise: null
 };
 const vendotekClientCache = new Map();
+const transactionBackfillJobs = new Map();
 const CLIENT_TERMINAL_CACHE_TTL_MS = Number(process.env.VENDOTEK_CLIENT_CACHE_TTL_MS || 10_000);
 
 const mimeTypes = {
@@ -1320,6 +1322,32 @@ function coversDateRange(coverage, range) {
   return coverage.min <= range.from.getTime() && coverage.max >= range.to.getTime();
 }
 
+function scheduleTransactionBackfill(session, clientId, range) {
+  if (!range || transactionBackfillJobs.has(clientId)) return;
+  const job = (async () => {
+    for (let page = 0; page < VENDOTEK_TRANSACTION_BACKGROUND_PAGES; page += 1) {
+      const freshDb = readDb();
+      const synced = await syncClientTransactionsFromVendotek(freshDb, session, clientId, {
+        range,
+        quick: true,
+        maxPages: 1
+      });
+      writeDb(freshDb);
+      if (synced.sync?.rangeCovered) break;
+      await delay(250);
+    }
+  })().catch(error => {
+    console.error(`Vendotek transaction backfill failed for ${clientId}: ${error.message}`);
+  }).finally(() => {
+    transactionBackfillJobs.delete(clientId);
+  });
+  transactionBackfillJobs.set(clientId, job);
+}
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 async function syncClientTransactionsFromVendotek(db, session, clientId, options = {}) {
   const localClient = db.clients.find(client => client.id === clientId);
   if (!localClient) {
@@ -2182,6 +2210,10 @@ async function handleApi(req, res, url) {
         range,
         quick: url.searchParams.get("quick") === "1"
       });
+      if (url.searchParams.get("quick") === "1" && !synced.sync?.rangeCovered) {
+        scheduleTransactionBackfill(session, clientId, range);
+        synced.sync.backfillRunning = true;
+      }
       const datedTransactions = filterTransactionsByDate(synced.transactions, range);
       const transactions = filterTransactionsByTerminal(datedTransactions, {
         terminalId: url.searchParams.get("terminalId"),
