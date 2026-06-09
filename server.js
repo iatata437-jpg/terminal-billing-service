@@ -1348,6 +1348,83 @@ function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+async function fetchClientTransactionsForSelectedRange(db, session, clientId, options = {}) {
+  const localClient = db.clients.find(client => client.id === clientId);
+  if (!localClient) {
+    throw new Error("РљР»РёРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ РІ Р»РѕРєР°Р»СЊРЅРѕР№ Р±Р°Р·Рµ");
+  }
+  if (!canManageClient(session, localClient.id) && !canManageClient(session, localClient.tms)) {
+    const error = new Error("РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕРјСѓ РєР»РёРµРЅС‚Сѓ");
+    error.statusCode = 403;
+    throw error;
+  }
+
+  const range = options.range || null;
+  const tms = localClient.tms || localClient.id;
+  const vendotekClient = await fetchVendotekClientByOrg(tms, Boolean(options.force));
+  const terminalsByUnit = new Map((vendotekClient?.terminals || []).map(terminal => [String(terminal.unitId || terminal.id), terminal]));
+  const api = createVendotekClient();
+  const syncKey = localClient.id;
+  const byId = new Map((db.vendotekTransactions[syncKey] || []).map(item => [String(item.vendotekId), item]));
+  const transactions = [];
+  const maxPages = Math.max(1, Number(options.maxPages || VENDOTEK_TRANSACTION_RANGE_PAGES));
+  let minId = 0;
+  let restarted = true;
+  let fetched = 0;
+  let stoppedByDate = false;
+
+  for (let page = 0; page < maxPages; page += 1) {
+    const payload = await api.fetchVends(tms, { minId, restarted });
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    let pageMinTime = null;
+    let pageMaxTime = null;
+
+    for (const item of items) {
+      const normalized = normalizeVendotekTransaction(item, localClient.id, terminalsByUnit);
+      const time = getTransactionTime(normalized) ?? getRawVendotekTransactionTime(item);
+      if (time != null) {
+        pageMinTime = pageMinTime == null ? time : Math.min(pageMinTime, time);
+        pageMaxTime = pageMaxTime == null ? time : Math.max(pageMaxTime, time);
+      }
+      if (!range || (time != null && time >= range.from.getTime() && time <= range.to.getTime())) {
+        byId.set(String(item.id), normalized);
+        transactions.push(normalized);
+      }
+    }
+
+    fetched += items.length;
+    if (payload?.next_id == null || !items.length) break;
+    if (range && pageMaxTime != null && pageMaxTime < range.from.getTime()) {
+      stoppedByDate = true;
+      break;
+    }
+    minId = Number(payload.next_id);
+    restarted = false;
+  }
+
+  db.vendotekTransactions[syncKey] = Array.from(byId.values())
+    .sort((a, b) => new Date(b.occurredAt) - new Date(a.occurredAt));
+  db.vendotekTransactionSync[syncKey] = {
+    tms,
+    lastSyncAt: new Date().toISOString(),
+    lastFetched: fetched,
+    selectedOnly: true,
+    stoppedByDate,
+    range: range ? {
+      from: range.from.toISOString(),
+      to: range.to.toISOString()
+    } : null,
+    maxPagesReached: false,
+    rangeCovered: true
+  };
+
+  return {
+    client: localClient,
+    transactions,
+    sync: db.vendotekTransactionSync[syncKey]
+  };
+}
+
 async function syncClientTransactionsFromVendotek(db, session, clientId, options = {}) {
   const localClient = db.clients.find(client => client.id === clientId);
   if (!localClient) {
@@ -2204,16 +2281,10 @@ async function handleApi(req, res, url) {
     const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace("/transactions", "").replace(/\/$/, ""));
     try {
       const range = parseDateRange(url);
-      const synced = await syncClientTransactionsFromVendotek(db, session, clientId, {
+      const synced = await fetchClientTransactionsForSelectedRange(db, session, clientId, {
         force: url.searchParams.get("refresh") === "1",
-        full: url.searchParams.get("full") === "1",
-        range,
-        quick: url.searchParams.get("quick") === "1"
+        range
       });
-      if (url.searchParams.get("quick") === "1" && !synced.sync?.rangeCovered) {
-        scheduleTransactionBackfill(session, clientId, range);
-        synced.sync.backfillRunning = true;
-      }
       const datedTransactions = filterTransactionsByDate(synced.transactions, range);
       const transactions = filterTransactionsByTerminal(datedTransactions, {
         terminalId: url.searchParams.get("terminalId"),
@@ -2236,9 +2307,8 @@ async function handleApi(req, res, url) {
     const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace("/report", "").replace(/\/$/, ""));
     try {
       const range = parseDateRange(url);
-      const synced = await syncClientTransactionsFromVendotek(db, session, clientId, {
+      const synced = await fetchClientTransactionsForSelectedRange(db, session, clientId, {
         force: url.searchParams.get("refresh") === "1",
-        full: url.searchParams.get("full") === "1",
         range
       });
       const transactions = filterTransactionsByDate(synced.transactions, range);

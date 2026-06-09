@@ -1173,7 +1173,7 @@ function openTerminalTransactions(clientId, terminalId) {
     terminal.tid ? `TID ${terminal.tid}` : ""
   ].filter(Boolean).join(" · ");
   document.querySelector("#terminalTransactionSummary").innerHTML = "";
-  document.querySelector("#terminalTransactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state">Выберите дату и время, затем нажмите "Показать чеки"</div></td></tr>`;
+  document.querySelector("#terminalTransactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state">Выберите даты, затем нажмите "Показать чеки"</div></td></tr>`;
   document.querySelector("#terminalTransactionsDialog").showModal();
 }
 
@@ -1183,7 +1183,7 @@ async function loadTerminalTransactions(force = true) {
   const from = document.querySelector("#terminalTransactionFrom").value;
   const to = document.querySelector("#terminalTransactionTo").value;
   if (!from || !to) {
-    document.querySelector("#terminalTransactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state error">Выберите дату и время начала и окончания</div></td></tr>`;
+    document.querySelector("#terminalTransactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state error">Выберите дату начала и окончания</div></td></tr>`;
     return;
   }
   if (new Date(from).getTime() > new Date(to).getTime()) {
@@ -1199,8 +1199,7 @@ async function loadTerminalTransactions(force = true) {
     terminalId: terminal.id || "",
     unitId: terminal.unitId || "",
     serialNumber: terminal.serialNumber || "",
-    tid: terminal.tid || "",
-    quick: "1"
+    tid: terminal.tid || ""
   });
   if (force) {
     params.set("refresh", "1");
