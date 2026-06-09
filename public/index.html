@@ -365,6 +365,46 @@
       </form>
     </dialog>
 
+    <dialog id="terminalTransactionsDialog">
+      <form method="dialog" class="modal terminal-transactions-modal">
+        <div class="modal-head">
+          <div>
+            <h2 id="terminalTransactionsTitle">Транзакции терминала</h2>
+            <p id="terminalTransactionsMeta" class="client-meta"></p>
+          </div>
+          <button type="button" class="viewer-close" id="closeTerminalTransactions" aria-label="Close">&times;</button>
+        </div>
+        <div class="section-actions terminal-transactions-filters">
+          <label>
+            <span>От</span>
+            <input id="terminalTransactionFrom" type="datetime-local" />
+          </label>
+          <label>
+            <span>До</span>
+            <input id="terminalTransactionTo" type="datetime-local" />
+          </label>
+          <button type="button" id="loadTerminalTransactions">Показать чеки</button>
+        </div>
+        <div id="terminalTransactionSummary" class="report-summary"></div>
+        <div class="table-wrap terminal-transactions-table">
+          <table>
+            <thead>
+              <tr>
+                <th>Дата</th>
+                <th>Терминал</th>
+                <th>Тип</th>
+                <th>Способ</th>
+                <th>Сумма</th>
+                <th>Статус</th>
+                <th>RRN / чек</th>
+              </tr>
+            </thead>
+            <tbody id="terminalTransactionsTable"></tbody>
+          </table>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="serviceStatusDialog" class="service-status-dialog">
       <form method="dialog" class="service-status-modal">
         <div class="service-status-icon" id="serviceStatusIcon">!</div>

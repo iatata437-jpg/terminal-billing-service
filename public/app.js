@@ -12,6 +12,7 @@ let clientReportRequestSeq = 0;
 let activeClientId = null;
 let activeViewerClientId = null;
 let activeViewerTerminalId = null;
+let activeTerminalTransactionContext = null;
 let serviceStatusDialogResolve = null;
 let vendotekClientOptions = [];
 let dashboardFiltersInitialized = false;
@@ -57,6 +58,12 @@ const formatDateOnly = date => {
   const value = new Date(date);
   value.setMinutes(value.getMinutes() - value.getTimezoneOffset());
   return value.toISOString().slice(0, 10);
+};
+
+const formatDateTimeLocal = date => {
+  const value = new Date(date);
+  value.setMinutes(value.getMinutes() - value.getTimezoneOffset());
+  return value.toISOString().slice(0, 16);
 };
 
 const transactionStatusLabels = {
@@ -1122,6 +1129,7 @@ function renderClientTerminal(client, terminal) {
           </div>
         ` : `<span class="client-meta">Документы не добавлены</span>`}
         <div class="document-actions">
+          <button type="button" class="ghost" data-terminal-transactions="${escapeAttr(terminal.id)}" data-client-id="${escapeAttr(client.id)}">Транзакции</button>
           <button type="button" class="ghost" data-view-docs="${escapeAttr(terminal.id)}" data-client-id="${escapeAttr(client.id)}">Просмотр документов</button>
           <button type="button" data-add-doc="${escapeAttr(terminal.id)}" data-client-id="${escapeAttr(client.id)}">Добавить документ</button>
           ${currentUser?.role === "admin" ? `<button type="button" class="ghost danger-button terminal-disable-payments" data-disable-terminal-payments="${escapeAttr(terminal.id)}" data-client-id="${escapeAttr(client.id)}" data-terminal-name="${escapeAttr(terminal.unitId || terminal.id)}">Отключить платежный терминал</button>` : ""}
@@ -1134,6 +1142,85 @@ function renderClientTerminal(client, terminal) {
 function renderDocumentLink(document) {
   const label = [document.type, document.title].filter(Boolean).join(": ");
   return `<button type="button" class="document-link" data-doc-id="${escapeAttr(document.id)}">${escapeHtml(label)}</button>`;
+}
+
+function findClientTerminal(clientId, terminalId) {
+  const client = dashboard?.clients?.find(item => item.id === clientId);
+  if (!client) return { client: null, terminal: null };
+  const terminal = (client.terminals || []).find(item =>
+    item.id === terminalId
+    || item.unitId === terminalId
+    || item.serialNumber === terminalId
+    || item.tid === terminalId
+  );
+  return { client, terminal };
+}
+
+function setDefaultTerminalTransactionDates() {
+  const now = new Date();
+  const from = new Date(now);
+  from.setDate(from.getDate() - 1);
+  const fromInput = document.querySelector("#terminalTransactionFrom");
+  const toInput = document.querySelector("#terminalTransactionTo");
+  if (fromInput) fromInput.value = formatDateTimeLocal(from);
+  if (toInput) toInput.value = formatDateTimeLocal(now);
+}
+
+function openTerminalTransactions(clientId, terminalId) {
+  const { client, terminal } = findClientTerminal(clientId, terminalId);
+  if (!client || !terminal) {
+    window.alert("Терминал не найден в карточке клиента");
+    return;
+  }
+  activeTerminalTransactionContext = { clientId, terminal };
+  setDefaultTerminalTransactionDates();
+  document.querySelector("#terminalTransactionsTitle").textContent = `Транзакции терминала ${terminal.unitId || terminal.id}`;
+  document.querySelector("#terminalTransactionsMeta").textContent = [
+    client.name,
+    terminal.serialNumber ? `серийный ${terminal.serialNumber}` : "",
+    terminal.tid ? `TID ${terminal.tid}` : ""
+  ].filter(Boolean).join(" · ");
+  document.querySelector("#terminalTransactionSummary").innerHTML = "";
+  document.querySelector("#terminalTransactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state">Выберите дату и время, затем нажмите "Показать чеки"</div></td></tr>`;
+  document.querySelector("#terminalTransactionsDialog").showModal();
+}
+
+async function loadTerminalTransactions(force = true) {
+  if (!activeTerminalTransactionContext) return;
+  const { clientId, terminal } = activeTerminalTransactionContext;
+  const from = document.querySelector("#terminalTransactionFrom").value;
+  const to = document.querySelector("#terminalTransactionTo").value;
+  if (!from || !to) {
+    document.querySelector("#terminalTransactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state error">Выберите дату и время начала и окончания</div></td></tr>`;
+    return;
+  }
+  if (new Date(from).getTime() > new Date(to).getTime()) {
+    document.querySelector("#terminalTransactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state error">Дата начала не может быть позже даты окончания</div></td></tr>`;
+    return;
+  }
+
+  document.querySelector("#terminalTransactionsTable").innerHTML = `<tr><td colspan="7"><div class="loader">Загружаем чеки терминала из TMS...</div></td></tr>`;
+  document.querySelector("#terminalTransactionSummary").innerHTML = "";
+  const params = new URLSearchParams({
+    from,
+    to,
+    terminalId: terminal.id || "",
+    unitId: terminal.unitId || "",
+    serialNumber: terminal.serialNumber || "",
+    tid: terminal.tid || ""
+  });
+  if (force) {
+    params.set("refresh", "1");
+    params.set("full", "1");
+  }
+
+  try {
+    const payload = await requestJson(`/api/clients/${encodeURIComponent(clientId)}/transactions?${params.toString()}`);
+    renderTransactionSummary(payload.report, payload.sync, "#terminalTransactionSummary");
+    renderTransactions(payload.transactions || [], "#terminalTransactionsTable");
+  } catch (error) {
+    document.querySelector("#terminalTransactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state error">${escapeHtml(error.message)}</div></td></tr>`;
+  }
 }
 
 async function loadClientTransactions(force = false, silent = false) {
@@ -1173,9 +1260,9 @@ function refreshActiveClientTransactions() {
   loadClientTransactions(false, true);
 }
 
-function renderTransactionSummary(report, sync) {
+function renderTransactionSummary(report, sync, targetSelector = "#transactionSummary") {
   const totals = report?.totals || {};
-  document.querySelector("#transactionSummary").innerHTML = `
+  document.querySelector(targetSelector).innerHTML = `
     ${renderTransactionSyncWarning(sync)}
     <article>
       <span>Операций</span>
@@ -1213,13 +1300,15 @@ function renderTransactionSyncWarning(sync) {
   `;
 }
 
-function renderTransactions(transactions) {
+function renderTransactions(transactions, targetSelector = "#transactionsTable") {
+  const target = document.querySelector(targetSelector);
+  if (!target) return;
   if (!transactions.length) {
-    document.querySelector("#transactionsTable").innerHTML = `<tr><td colspan="7"><div class="empty-state">За выбранный период транзакций нет</div></td></tr>`;
+    target.innerHTML = `<tr><td colspan="7"><div class="empty-state">За выбранный период транзакций нет</div></td></tr>`;
     return;
   }
 
-  document.querySelector("#transactionsTable").innerHTML = transactions.map(transaction => {
+  target.innerHTML = transactions.map(transaction => {
     const statusClass = transactionStatusClasses[transaction.status] || "muted";
     const statusText = transactionStatusLabels[transaction.status] || transaction.status;
     const method = transaction.method === "cashless" ? "Безналично" : "Наличные";
@@ -2202,6 +2291,11 @@ document.querySelector("#closeClientDialog").addEventListener("click", () => doc
 document.querySelector("#backToClients").addEventListener("click", () => showView("clientsView"));
 document.querySelector("#closeDocumentDialog").addEventListener("click", () => document.querySelector("#documentDialog").close());
 document.querySelector("#closeDocumentViewer").addEventListener("click", () => document.querySelector("#documentViewerDialog").close());
+document.querySelector("#closeTerminalTransactions").addEventListener("click", () => document.querySelector("#terminalTransactionsDialog").close());
+document.querySelector("#terminalTransactionsDialog").addEventListener("close", () => {
+  activeTerminalTransactionContext = null;
+});
+document.querySelector("#loadTerminalTransactions").addEventListener("click", () => loadTerminalTransactions(true));
 document.querySelector("#viewerAddDocument").addEventListener("click", () => {
   if (activeViewerClientId && activeViewerTerminalId) {
     document.querySelector("#documentViewerDialog").close();
@@ -2255,6 +2349,15 @@ document.addEventListener("click", event => {
   const addDocButton = event.target.closest("[data-add-doc]");
   if (addDocButton) {
     openDocumentDialog(addDocButton.dataset.clientId, addDocButton.dataset.addDoc);
+    return;
+  }
+
+  const terminalTransactionsButton = event.target.closest("[data-terminal-transactions]");
+  if (terminalTransactionsButton) {
+    openTerminalTransactions(
+      terminalTransactionsButton.dataset.clientId,
+      terminalTransactionsButton.dataset.terminalTransactions
+    );
     return;
   }
 

@@ -1225,9 +1225,19 @@ function parseDateRange(url) {
   defaultFrom.setDate(defaultFrom.getDate() - 7);
   const fromValue = url.searchParams.get("from") || defaultFrom.toISOString().slice(0, 10);
   const toValue = url.searchParams.get("to") || now.toISOString().slice(0, 10);
-  const from = new Date(`${fromValue}T00:00:00`);
-  const to = new Date(`${toValue}T23:59:59`);
+  const from = parseDateBoundary(fromValue, "from");
+  const to = parseDateBoundary(toValue, "to");
   return { fromValue, toValue, from, to };
+}
+
+function parseDateBoundary(value, boundary) {
+  const text = String(value || "").trim();
+  if (!text) return new Date();
+  if (text.includes("T")) {
+    const normalized = text.length === 16 ? `${text}:00` : text;
+    return new Date(normalized);
+  }
+  return new Date(`${text}T${boundary === "from" ? "00:00:00" : "23:59:59"}`);
 }
 
 function normalizeVendotekTransaction(raw, clientId, terminalsByUnit = new Map()) {
@@ -1438,6 +1448,23 @@ function filterTransactionsByDate(transactions, range) {
     const time = Date.parse(transaction.occurredAt || "");
     return Number.isFinite(time) && time >= range.from.getTime() && time <= range.to.getTime();
   });
+}
+
+function filterTransactionsByTerminal(transactions, terminalFilter = {}) {
+  const values = [
+    terminalFilter.terminalId,
+    terminalFilter.unitId,
+    terminalFilter.serialNumber,
+    terminalFilter.tid
+  ].map(value => String(value || "").trim()).filter(Boolean);
+  if (!values.length) return transactions;
+  const valueSet = new Set(values);
+  return transactions.filter(transaction => [
+    transaction.unitId,
+    transaction.terminalId,
+    transaction.serialNumber,
+    transaction.terminalName
+  ].some(value => valueSet.has(String(value || "").trim())));
 }
 
 function buildTransactionReport(transactions, range) {
@@ -2153,7 +2180,13 @@ async function handleApi(req, res, url) {
         full: url.searchParams.get("full") === "1",
         range
       });
-      const transactions = filterTransactionsByDate(synced.transactions, range);
+      const datedTransactions = filterTransactionsByDate(synced.transactions, range);
+      const transactions = filterTransactionsByTerminal(datedTransactions, {
+        terminalId: url.searchParams.get("terminalId"),
+        unitId: url.searchParams.get("unitId"),
+        serialNumber: url.searchParams.get("serialNumber"),
+        tid: url.searchParams.get("tid")
+      });
       writeDb(db);
       return sendJson(res, 200, {
         transactions,

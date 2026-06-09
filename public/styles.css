@@ -2658,6 +2658,10 @@ dialog {
   width: min(460px, calc(100vw - 28px));
 }
 
+#terminalTransactionsDialog {
+  width: min(1120px, calc(100vw - 28px));
+}
+
 dialog::backdrop {
   background: rgba(17, 24, 39, 0.48);
 }
@@ -2668,9 +2672,35 @@ dialog::backdrop {
   gap: 14px;
 }
 
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
 .modal p {
   color: var(--muted);
   margin-top: 6px;
+}
+
+.terminal-transactions-modal {
+  width: min(1120px, calc(100vw - 28px));
+  max-height: min(820px, calc(100vh - 28px));
+  overflow: auto;
+}
+
+.terminal-transactions-filters {
+  justify-content: flex-start;
+  align-items: end;
+}
+
+.terminal-transactions-filters label {
+  min-width: 220px;
+}
+
+.terminal-transactions-table table {
+  min-width: 920px;
 }
 
 label {
@@ -2861,5 +2891,17 @@ label textarea {
   .top-clients-table-wrap,
   .table-wrap {
     max-width: 100%;
+  }
+
+  .modal-head,
+  .terminal-transactions-filters {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .terminal-transactions-filters label,
+  .terminal-transactions-filters button {
+    width: 100%;
+    min-width: 0;
   }
 }
