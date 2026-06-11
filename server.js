@@ -19,7 +19,7 @@ const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || process.env.VENDOTEK_EMAIL || "d
 const BEPAY_QR_STATUS_POLL_MS = Number(process.env.BEPAY_QR_STATUS_POLL_MS || 10_000);
 const BEPAY_QR_STATUS_LOOKBACK_MS = Number(process.env.BEPAY_QR_STATUS_LOOKBACK_MS || 24 * 60 * 60 * 1000);
 const VENDOTEK_TRANSACTION_DEFAULT_PAGES = Number(process.env.VENDOTEK_TRANSACTION_DEFAULT_PAGES || 20);
-const VENDOTEK_TRANSACTION_RANGE_PAGES = Number(process.env.VENDOTEK_TRANSACTION_RANGE_PAGES || 250);
+const VENDOTEK_TRANSACTION_RANGE_PAGES = Number(process.env.VENDOTEK_TRANSACTION_RANGE_PAGES || 1000);
 const VENDOTEK_TRANSACTION_QUICK_PAGES = Number(process.env.VENDOTEK_TRANSACTION_QUICK_PAGES || 1);
 const VENDOTEK_TRANSACTION_BACKGROUND_PAGES = Number(process.env.VENDOTEK_TRANSACTION_BACKGROUND_PAGES || 60);
 
@@ -1348,6 +1348,60 @@ function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+function getVendotekPageTimeInfo(items = []) {
+  let minTime = null;
+  let maxTime = null;
+  for (const item of items) {
+    const time = getRawVendotekTransactionTime(item);
+    if (time == null) continue;
+    minTime = minTime == null ? time : Math.min(minTime, time);
+    maxTime = maxTime == null ? time : Math.max(maxTime, time);
+  }
+  return { minTime, maxTime };
+}
+
+async function findVendotekVendStartMinId(api, tms, range) {
+  if (!range) return 0;
+  const cache = new Map();
+  const getInfo = async minId => {
+    const key = String(Math.max(0, Number(minId || 0)));
+    if (cache.has(key)) return cache.get(key);
+    const payload = await api.fetchVends(tms, { minId: Number(key), restarted: Number(key) === 0 });
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    const info = {
+      minId: Number(key),
+      payload,
+      items,
+      nextId: payload?.next_id == null ? null : Number(payload.next_id),
+      ...getVendotekPageTimeInfo(items)
+    };
+    cache.set(key, info);
+    return info;
+  };
+
+  let low = 0;
+  let high = 1000;
+  for (let step = 0; step < 20; step += 1) {
+    const info = await getInfo(high);
+    if (!info.items.length) break;
+    if (info.maxTime != null && info.maxTime >= range.from.getTime()) break;
+    low = high;
+    high *= 2;
+  }
+
+  while (high - low > 2000) {
+    const mid = Math.floor((low + high) / 2);
+    const info = await getInfo(mid);
+    if (!info.items.length || (info.maxTime != null && info.maxTime >= range.from.getTime())) {
+      high = mid;
+    } else {
+      low = mid;
+    }
+  }
+
+  return Math.max(0, low - 2000);
+}
+
 async function fetchClientTransactionsForSelectedRange(db, session, clientId, options = {}) {
   const localClient = db.clients.find(client => client.id === clientId);
   if (!localClient) {
@@ -1368,10 +1422,11 @@ async function fetchClientTransactionsForSelectedRange(db, session, clientId, op
   const byId = new Map((db.vendotekTransactions[syncKey] || []).map(item => [String(item.vendotekId), item]));
   const transactions = [];
   const maxPages = Math.max(1, Number(options.maxPages || VENDOTEK_TRANSACTION_RANGE_PAGES));
-  let minId = 0;
-  let restarted = true;
+  let minId = await findVendotekVendStartMinId(api, tms, range);
+  let restarted = minId === 0;
   let fetched = 0;
   let stoppedByDate = false;
+  let startMinId = minId;
 
   for (let page = 0; page < maxPages; page += 1) {
     const payload = await api.fetchVends(tms, { minId, restarted });
@@ -1394,7 +1449,7 @@ async function fetchClientTransactionsForSelectedRange(db, session, clientId, op
 
     fetched += items.length;
     if (payload?.next_id == null || !items.length) break;
-    if (range && pageMaxTime != null && pageMaxTime < range.from.getTime()) {
+    if (range && pageMinTime != null && pageMinTime > range.to.getTime()) {
       stoppedByDate = true;
       break;
     }
@@ -1408,6 +1463,7 @@ async function fetchClientTransactionsForSelectedRange(db, session, clientId, op
     tms,
     lastSyncAt: new Date().toISOString(),
     lastFetched: fetched,
+    startMinId,
     selectedOnly: true,
     stoppedByDate,
     range: range ? {
