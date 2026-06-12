@@ -22,6 +22,12 @@ const VENDOTEK_TRANSACTION_DEFAULT_PAGES = Number(process.env.VENDOTEK_TRANSACTI
 const VENDOTEK_TRANSACTION_RANGE_PAGES = Number(process.env.VENDOTEK_TRANSACTION_RANGE_PAGES || 1000);
 const VENDOTEK_TRANSACTION_QUICK_PAGES = Number(process.env.VENDOTEK_TRANSACTION_QUICK_PAGES || 1);
 const VENDOTEK_TRANSACTION_BACKGROUND_PAGES = Number(process.env.VENDOTEK_TRANSACTION_BACKGROUND_PAGES || 60);
+const SUPPORT_TASK_API_URL = process.env.SUPPORT_TASK_API_URL || "https://support.termt.com/api/v1/issues";
+const SUPPORT_TASK_API_TOKEN = process.env.SUPPORT_TASK_API_TOKEN || "";
+const SUPPORT_TASK_AUTH_HEADER = process.env.SUPPORT_TASK_AUTH_HEADER || "Authorization";
+const SUPPORT_TASK_AUTH_PREFIX = process.env.SUPPORT_TASK_AUTH_PREFIX ?? "Bearer ";
+const SUPPORT_TASK_TOKEN_QUERY_NAME = process.env.SUPPORT_TASK_TOKEN_QUERY_NAME || "api_token";
+const APP_TIME_ZONE = process.env.APP_TIME_ZONE || "Asia/Bishkek";
 
 const BILLING_MODES = {
   rental: { label: "Аренда", price: 1200 },
@@ -91,10 +97,12 @@ function normalizeDb(db) {
   db.qrPayments ||= [];
   db.terminalDocuments ||= {};
   db.terminalPaymentCommands ||= [];
+  db.tasks ||= [];
   db.vendotekTransactions ||= {};
   db.vendotekTransactionSync ||= {};
   db.terminalStatsCache ||= null;
   db.availabilityHistory ||= [];
+  db.availabilityDaily ||= {};
   db.sessions ||= {};
   return db;
 }
@@ -426,6 +434,30 @@ function makePercent(value, total, digits = 1) {
   return total ? Number(((Number(value || 0) / total) * 100).toFixed(digits)) : 0;
 }
 
+function getLocalDateKey(date = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: APP_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(date);
+}
+
+function getLocalDayKeys(date = new Date(), count = 7) {
+  const keys = [];
+  for (let index = count - 1; index >= 0; index -= 1) {
+    const day = new Date(date);
+    day.setDate(day.getDate() - index);
+    keys.push(getLocalDateKey(day));
+  }
+  return keys;
+}
+
+function floorToAvailabilitySlot(date = new Date()) {
+  const slotMs = 15 * 60 * 1000;
+  return new Date(Math.floor(date.getTime() / slotMs) * slotMs).toISOString();
+}
+
 function emptyStatusCounts() {
   return TERMINAL_STATUS_DEFS.reduce((acc, status) => {
     acc[status.key] = 0;
@@ -529,7 +561,9 @@ function getAvailabilityHistory(db, currentStats) {
   const history = (db.availabilityHistory || [])
     .filter(sample => sample && sample.createdAt)
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
-  const todayKey = now.toISOString().slice(0, 10);
+  const todayKey = getLocalDateKey(now);
+  const dailyStats = db.availabilityDaily || {};
+  const todayDaily = dailyStats[todayKey] || null;
   const samples = history.length ? history : [{
     createdAt: now.toISOString(),
     date: todayKey,
@@ -540,14 +574,22 @@ function getAvailabilityHistory(db, currentStats) {
 
   const dailyMap = new Map();
   for (const sample of samples) {
-    const key = (sample.date || sample.createdAt.slice(0, 10));
+    const key = (sample.date || getLocalDateKey(new Date(sample.createdAt)));
     dailyMap.set(key, sample);
   }
+  for (const [key, day] of Object.entries(dailyStats)) {
+    if (!day) continue;
+    dailyMap.set(key, {
+      createdAt: day.updatedAt || day.startedAt || now.toISOString(),
+      date: key,
+      total: Number(day.total || 0),
+      available: Number(day.lastOnline ?? day.maxOnline ?? 0),
+      percent: Number(day.lastPercent ?? makePercent(day.lastOnline, day.total, 2))
+    });
+  }
   const last7Days = [];
-  for (let index = 6; index >= 0; index -= 1) {
-    const date = new Date(now);
-    date.setDate(date.getDate() - index);
-    const key = date.toISOString().slice(0, 10);
+  for (const key of getLocalDayKeys(now, 7)) {
+    const date = new Date(`${key}T00:00:00`);
     const sample = dailyMap.get(key);
     last7Days.push({
       date: key,
@@ -563,12 +605,28 @@ function getAvailabilityHistory(db, currentStats) {
     .map(sample => ({
       createdAt: sample.createdAt,
       time: new Date(sample.createdAt).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }),
-      date: sample.createdAt.slice(0, 10),
+      date: sample.date || getLocalDateKey(new Date(sample.createdAt)),
       total: Number(sample.total || 0),
       available: Number(sample.available || 0),
-      percent: Number(sample.percent || 0)
+      percent: Number(sample.percent || 0),
+      minAvailable: Number(sample.minAvailable ?? sample.available ?? 0),
+      maxAvailable: Number(sample.maxAvailable ?? sample.available ?? 0)
     }));
   const values = lineSamples.map(sample => sample.available).filter(value => value > 0);
+  const dailyKpis = todayDaily ? {
+    date: todayKey,
+    first: Number(todayDaily.firstOnline ?? currentStats.online ?? 0),
+    current: Number(todayDaily.lastOnline ?? currentStats.online ?? 0),
+    min: Number(todayDaily.minOnline ?? currentStats.online ?? 0),
+    max: Number(todayDaily.maxOnline ?? currentStats.online ?? 0),
+    total: Number(todayDaily.total ?? currentStats.total ?? 0),
+    firstPercent: Number(todayDaily.firstPercent ?? makePercent(todayDaily.firstOnline, todayDaily.total, 2)),
+    currentPercent: Number(todayDaily.lastPercent ?? makePercent(todayDaily.lastOnline, todayDaily.total, 2)),
+    minPercent: Number(todayDaily.minPercent ?? makePercent(todayDaily.minOnline, todayDaily.total, 2)),
+    maxPercent: Number(todayDaily.maxPercent ?? makePercent(todayDaily.maxOnline, todayDaily.total, 2)),
+    startedAt: todayDaily.startedAt || "",
+    updatedAt: todayDaily.updatedAt || ""
+  } : null;
   return {
     lastUpdatedAt: samples.at(-1)?.createdAt || now.toISOString(),
     last7Days,
@@ -577,7 +635,8 @@ function getAvailabilityHistory(db, currentStats) {
       current: lineSamples.at(-1) || null,
       previous: lineSamples.at(-2) || null,
       min: values.length ? Math.min(...values) : 0,
-      max: values.length ? Math.max(...values) : 0
+      max: values.length ? Math.max(...values) : 0,
+      daily: dailyKpis
     }
   };
 }
@@ -588,25 +647,76 @@ function recordAvailabilitySample(stats) {
     const db = readDb();
     const now = new Date();
     const available = Number(stats.online || 0);
+    const total = Number(stats.total || 0);
+    const percent = makePercent(available, total, 2);
+    const date = getLocalDateKey(now);
+    const slot = floorToAvailabilitySlot(now);
     const sample = {
       createdAt: now.toISOString(),
-      date: now.toISOString().slice(0, 10),
-      total: Number(stats.total || 0),
+      slot,
+      date,
+      total,
       available,
-      percent: makePercent(available, stats.total, 2)
+      percent,
+      minAvailable: available,
+      maxAvailable: available
     };
+    const daily = db.availabilityDaily?.[date] || {
+      date,
+      total,
+      firstOnline: available,
+      lastOnline: available,
+      minOnline: available,
+      maxOnline: available,
+      firstPercent: percent,
+      lastPercent: percent,
+      minPercent: percent,
+      maxPercent: percent,
+      startedAt: sample.createdAt,
+      updatedAt: sample.createdAt
+    };
+    daily.total = total;
+    daily.lastOnline = available;
+    daily.lastPercent = percent;
+    daily.minOnline = Math.min(Number(daily.minOnline ?? available), available);
+    daily.maxOnline = Math.max(Number(daily.maxOnline ?? available), available);
+    daily.minPercent = makePercent(daily.minOnline, total, 2);
+    daily.maxPercent = makePercent(daily.maxOnline, total, 2);
+    daily.updatedAt = sample.createdAt;
+    db.availabilityDaily ||= {};
+    db.availabilityDaily[date] = daily;
+
     const history = (db.availabilityHistory || [])
       .filter(item => Date.now() - Date.parse(item.createdAt || 0) <= 31 * 24 * 60 * 60 * 1000);
-    const last = history.at(-1);
-    if (!last || Date.now() - Date.parse(last.createdAt) >= 14 * 60 * 1000) {
+    let lastIndex = -1;
+    for (let index = history.length - 1; index >= 0; index -= 1) {
+      const item = history[index];
+      if (item.slot === slot || (Date.now() - Date.parse(item.createdAt || 0) < 14 * 60 * 1000)) {
+        lastIndex = index;
+        break;
+      }
+    }
+    if (lastIndex === -1) {
       history.push(sample);
     } else {
-      history[history.length - 1] = sample;
+      const previous = history[lastIndex] || {};
+      history[lastIndex] = {
+        ...previous,
+        ...sample,
+        minAvailable: Math.min(Number(previous.minAvailable ?? previous.available ?? available), available),
+        maxAvailable: Math.max(Number(previous.maxAvailable ?? previous.available ?? available), available)
+      };
     }
     db.availabilityHistory = history;
+    db.availabilityDaily = Object.fromEntries(
+      Object.entries(db.availabilityDaily)
+        .filter(([, item]) => item?.date && Date.now() - Date.parse(`${item.date}T00:00:00`) <= 62 * 24 * 60 * 60 * 1000)
+    );
     writeDb(db);
+    return db;
   } catch (error) {
     console.error(`Availability history save failed: ${error.message}`);
+    return null;
   }
 }
 
@@ -675,8 +785,8 @@ async function fetchVendotekTerminalAnalytics(db, force = false, filters = {}) {
   const counts = statusCountsFromTerminals(terminals);
   const stats = { ...terminalStatsFromCounts(counts, terminals.length), sync: loaded.sync };
   saveTerminalStatsCache(stats);
-  recordAvailabilitySample(stats);
-  return buildTerminalAnalyticsPayload(db, loaded.clients, loaded.sync, filters);
+  const analyticsDb = recordAvailabilitySample(stats) || readDb();
+  return buildTerminalAnalyticsPayload(analyticsDb, loaded.clients, loaded.sync, filters);
 }
 
 function analyticsToWorkbook(analytics) {
@@ -2054,6 +2164,168 @@ function canManageClient(session, clientId) {
   return session.role === "admin" || (session.allowedOrgs || []).includes(clientId);
 }
 
+function isSupportTaskIntegrationConfigured() {
+  return Boolean(SUPPORT_TASK_API_URL && SUPPORT_TASK_API_TOKEN);
+}
+
+function publicTask(task) {
+  return {
+    id: task.id,
+    title: task.title,
+    description: task.description,
+    clientId: task.clientId,
+    clientName: task.clientName,
+    terminalRef: task.terminalRef,
+    priority: task.priority,
+    status: task.status,
+    externalId: task.externalId,
+    externalUrl: task.externalUrl,
+    lastError: task.lastError,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    createdBy: task.createdBy,
+    sentAt: task.sentAt
+  };
+}
+
+function listTasks(db, session) {
+  const tasks = session.role === "admin"
+    ? db.tasks
+    : db.tasks.filter(task => canManageClient(session, task.clientId));
+  return tasks
+    .slice()
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+    .map(publicTask);
+}
+
+function createSupportTask(db, session, body) {
+  const title = String(body.title || "").trim();
+  const description = String(body.description || "").trim();
+  const clientId = String(body.clientId || "").trim();
+  const terminalRef = String(body.terminalRef || "").trim();
+  const priority = String(body.priority || "normal").trim();
+  if (!title || !description) {
+    const error = new Error("Укажите тему и описание задачи");
+    error.statusCode = 400;
+    throw error;
+  }
+  if (clientId && !canManageClient(session, clientId)) {
+    const error = new Error("Нет доступа к выбранному клиенту");
+    error.statusCode = 403;
+    throw error;
+  }
+  const client = clientId ? db.clients.find(item => item.id === clientId) : null;
+  const task = {
+    id: `task-${crypto.randomUUID()}`,
+    title,
+    description,
+    clientId,
+    clientName: client?.name || "",
+    terminalRef,
+    priority: ["normal", "high", "urgent"].includes(priority) ? priority : "normal",
+    status: "pending",
+    externalId: "",
+    externalUrl: "",
+    lastError: "",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    createdBy: session.email,
+    sentAt: ""
+  };
+  db.tasks.push(task);
+  return task;
+}
+
+function buildSupportTaskPayload(task) {
+  const text = [
+    task.description,
+    "",
+    task.clientName ? `Клиент: ${task.clientName}` : "",
+    task.clientId ? `TMS/ID клиента: ${task.clientId}` : "",
+    task.terminalRef ? `Терминал: ${task.terminalRef}` : "",
+    `Приоритет: ${task.priority}`,
+    `Создал: ${task.createdBy}`
+  ].filter(Boolean).join("\n");
+
+  return {
+    title: task.title,
+    subject: task.title,
+    description: text,
+    priority: task.priority,
+    source: "terminal-billing-service",
+    custom_fields: {
+      client_id: task.clientId,
+      client_name: task.clientName,
+      terminal: task.terminalRef
+    },
+    issue: {
+      title: task.title,
+      subject: task.title,
+      description: text
+    }
+  };
+}
+
+function extractSupportTaskId(payload = {}) {
+  return payload.id
+    || payload.issue_id
+    || payload.issueId
+    || payload?.issue?.id
+    || payload?.data?.id
+    || "";
+}
+
+async function sendSupportTask(task) {
+  if (!isSupportTaskIntegrationConfigured()) {
+    const error = new Error("Не настроен API support.termt.com: укажите SUPPORT_TASK_API_URL и SUPPORT_TASK_API_TOKEN в .env");
+    error.pending = true;
+    throw error;
+  }
+  const url = new URL(SUPPORT_TASK_API_URL);
+  const headers = {
+    "Content-Type": "application/json",
+    Accept: "application/json"
+  };
+  if (SUPPORT_TASK_TOKEN_QUERY_NAME) {
+    url.searchParams.set(SUPPORT_TASK_TOKEN_QUERY_NAME, SUPPORT_TASK_API_TOKEN);
+  } else {
+    headers[SUPPORT_TASK_AUTH_HEADER] = `${SUPPORT_TASK_AUTH_PREFIX}${SUPPORT_TASK_API_TOKEN}`;
+  }
+  const response = await fetch(url.toString(), {
+    method: "POST",
+    headers,
+    body: JSON.stringify(buildSupportTaskPayload(task))
+  });
+  const text = await response.text();
+  let payload = {};
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    payload = { raw: text };
+  }
+  if (!response.ok) {
+    const message = payload.message || payload.error || text || response.statusText;
+    throw new Error(`Support ${response.status}: ${message}`);
+  }
+  return payload;
+}
+
+async function trySendSupportTask(task) {
+  try {
+    const payload = await sendSupportTask(task);
+    task.status = "sent";
+    task.externalId = String(extractSupportTaskId(payload) || task.externalId || "");
+    task.externalUrl = payload.url || payload.html_url || payload?.issue?.url || task.externalUrl || "";
+    task.lastError = "";
+    task.sentAt = new Date().toISOString();
+  } catch (error) {
+    task.status = error.pending ? "pending" : "failed";
+    task.lastError = error.message;
+  }
+  task.updatedAt = new Date().toISOString();
+  return task;
+}
+
 async function handleApi(req, res, url) {
   if (req.method === "POST" && url.pathname === "/api/payments/bepay/webhook") {
     return handleBepayWebhook(req, res);
@@ -2089,6 +2361,54 @@ async function handleApi(req, res, url) {
         status: url.searchParams.get("status") || "all"
       }
     }));
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/tasks") {
+    return sendJson(res, 200, {
+      tasks: listTasks(db, session),
+      integration: {
+        configured: isSupportTaskIntegrationConfigured(),
+        url: SUPPORT_TASK_API_URL
+      }
+    });
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/tasks") {
+    try {
+      const body = await collectBody(req);
+      const task = createSupportTask(db, session, body);
+      await trySendSupportTask(task);
+      writeDb(db);
+      return sendJson(res, 201, {
+        task: publicTask(task),
+        tasks: listTasks(db, session),
+        integration: {
+          configured: isSupportTaskIntegrationConfigured(),
+          url: SUPPORT_TASK_API_URL
+        }
+      });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "POST" && url.pathname.startsWith("/api/tasks/") && url.pathname.endsWith("/send")) {
+    const taskId = decodeURIComponent(url.pathname.replace("/api/tasks/", "").replace("/send", "").replace(/\/$/, ""));
+    const task = db.tasks.find(item => item.id === taskId);
+    if (!task) return sendJson(res, 404, { message: "Задача не найдена" });
+    if (task.clientId && !canManageClient(session, task.clientId)) {
+      return sendJson(res, 403, { message: "Нет доступа к этой задаче" });
+    }
+    await trySendSupportTask(task);
+    writeDb(db);
+    return sendJson(res, 200, {
+      task: publicTask(task),
+      tasks: listTasks(db, session),
+      integration: {
+        configured: isSupportTaskIntegrationConfigured(),
+        url: SUPPORT_TASK_API_URL
+      }
+    });
   }
 
   if (req.method === "GET" && url.pathname === "/api/dashboard-analytics") {

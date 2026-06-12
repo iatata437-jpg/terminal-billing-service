@@ -211,6 +211,79 @@ h1 {
   color: #9a5b00;
 }
 
+.task-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.task-form,
+.task-list-panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 18px;
+}
+
+.task-form {
+  display: grid;
+  gap: 14px;
+}
+
+.task-form h3,
+.task-list-panel h3 {
+  margin: 0;
+}
+
+.task-form label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.task-form input,
+.task-form select,
+.task-form textarea,
+#taskSearch {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 11px 12px;
+  background: #fff;
+  color: var(--text);
+}
+
+.task-form textarea {
+  resize: vertical;
+  min-height: 132px;
+}
+
+.task-form-grid {
+  display: grid;
+  grid-template-columns: 1fr 160px;
+  gap: 12px;
+}
+
+.task-hint {
+  border: 1px solid #b8d9d5;
+  background: var(--ink-soft);
+  color: var(--accent-dark);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-weight: 700;
+}
+
+.task-error {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.section-head.compact {
+  margin-bottom: 14px;
+}
+
 .metrics {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(210px, 260px);
@@ -1179,7 +1252,7 @@ table {
 
 #clientsView table,
 #stoppedClientsView table {
-  min-width: 1560px;
+  min-width: 1180px;
   table-layout: fixed;
 }
 
@@ -1187,14 +1260,14 @@ table {
 #clientsView td:nth-child(1),
 #stoppedClientsView th:nth-child(1),
 #stoppedClientsView td:nth-child(1) {
-  width: 130px;
+  width: 125px;
 }
 
 #clientsView th:nth-child(2),
 #clientsView td:nth-child(2),
 #stoppedClientsView th:nth-child(2),
 #stoppedClientsView td:nth-child(2) {
-  width: 330px;
+  width: 260px;
 }
 
 #clientsView th:nth-child(3),
@@ -1209,7 +1282,7 @@ table {
 #clientsView td:nth-child(4),
 #stoppedClientsView th:nth-child(4),
 #stoppedClientsView td:nth-child(4) {
-  width: 320px;
+  width: 210px;
 }
 
 #clientsView td:nth-child(4),
@@ -1244,14 +1317,21 @@ table {
 #clientsView td:nth-child(7),
 #stoppedClientsView th:nth-child(7),
 #stoppedClientsView td:nth-child(7) {
-  width: 170px;
+  width: 155px;
 }
 
 #clientsView th:nth-child(8),
 #clientsView td:nth-child(8),
 #stoppedClientsView th:nth-child(8),
 #stoppedClientsView td:nth-child(8) {
-  width: 220px;
+  width: 185px;
+}
+
+#clientsView tbody td,
+#stoppedClientsView tbody td {
+  vertical-align: top;
+  padding-top: 18px;
+  padding-bottom: 18px;
 }
 
 th,
@@ -1289,14 +1369,26 @@ tr:last-child td {
   display: inline-flex;
   align-items: center;
   min-height: 28px;
-  max-width: 100%;
+  width: 100%;
+  max-width: 112px;
   padding: 5px 9px;
   border-radius: 6px;
   background: #eef3f8;
   color: #334155;
   font-weight: 700;
   line-height: 1.2;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+#clientsView .client-name,
+#stoppedClientsView .client-name,
+#clientsView .client-meta,
+#stoppedClientsView .client-meta {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 #clientsTable .badge.muted {
@@ -2818,7 +2910,9 @@ label textarea {
   }
 
   .client-profile-card,
-  .client-profile-stats {
+  .client-profile-stats,
+  .task-layout,
+  .task-form-grid {
     grid-template-columns: 1fr;
   }
 

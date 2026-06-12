@@ -6,6 +6,7 @@ let terminalStatusTimer = null;
 let terminalStatusRefreshInFlight = false;
 let clientTerminalsRefreshInFlight = false;
 let clientTransactionsRefreshInFlight = false;
+let tasks = [];
 let clientTransactionsLoadingClientId = null;
 let clientTransactionsRequestSeq = 0;
 let clientReportRequestSeq = 0;
@@ -308,6 +309,131 @@ function renderDashboard() {
   renderTopClientsDashboard();
 }
 
+function renderTaskClientOptions() {
+  const select = document.querySelector("#taskClient");
+  if (!select) return;
+  const selected = select.value;
+  const clients = (dashboard?.clients || [])
+    .filter(client => !client.serviceStopped)
+    .sort((a, b) => a.name.localeCompare(b.name, "ru"));
+  select.innerHTML = `<option value="">Без привязки к клиенту</option>${clients.map(client => `
+    <option value="${escapeAttr(client.id)}">${escapeHtml(client.name)}${client.tms ? ` (${escapeHtml(client.tms)})` : ""}</option>
+  `).join("")}`;
+  if (selected && clients.some(client => client.id === selected)) select.value = selected;
+}
+
+async function loadTasks() {
+  const payload = await requestJson("/api/tasks");
+  tasks = payload.tasks || [];
+  const hint = document.querySelector("#taskIntegrationHint");
+  if (hint) {
+    hint.textContent = payload.integration?.configured
+      ? "Интеграция с support.termt.com настроена. Новые задачи будут отправляться автоматически."
+      : "Интеграция с support.termt.com пока не настроена: задача сохранится локально и будет ожидать отправки.";
+  }
+  renderTaskClientOptions();
+  renderTasks();
+}
+
+function renderTasks() {
+  const table = document.querySelector("#tasksTable");
+  if (!table) return;
+  const query = (document.querySelector("#taskSearch")?.value || "").trim().toLowerCase();
+  const filtered = tasks.filter(task => [
+    task.title,
+    task.description,
+    task.clientName,
+    task.terminalRef,
+    task.externalId,
+    task.status
+  ].some(value => String(value || "").toLowerCase().includes(query)));
+
+  if (!filtered.length) {
+    table.innerHTML = `<tr><td colspan="6"><div class="empty-state">Задач пока нет</div></td></tr>`;
+    return;
+  }
+
+  table.innerHTML = filtered.map(task => {
+    const statusClass = task.status === "sent" ? "ok" : (task.status === "failed" ? "danger" : "warning");
+    const statusText = task.status === "sent"
+      ? "Отправлена"
+      : task.status === "failed"
+        ? "Ошибка"
+        : "Ожидает отправки";
+    return `
+      <tr>
+        <td>${formatDate(task.createdAt)}</td>
+        <td>
+          <span class="client-name">${escapeHtml(task.title)}</span>
+          <span class="client-meta">${escapeHtml(task.description || "")}</span>
+          ${task.externalId ? `<span class="client-meta">Support ID: ${escapeHtml(task.externalId)}</span>` : ""}
+          ${task.lastError ? `<span class="client-meta task-error">${escapeHtml(task.lastError)}</span>` : ""}
+        </td>
+        <td>${escapeHtml(task.clientName || "-")}</td>
+        <td>${escapeHtml(task.terminalRef || "-")}</td>
+        <td><span class="badge ${statusClass}">${statusText}</span></td>
+        <td>
+          ${task.status !== "sent" ? `<button type="button" class="ghost" data-resend-task="${escapeAttr(task.id)}">Отправить</button>` : ""}
+        </td>
+      </tr>
+    `;
+  }).join("");
+}
+
+async function submitTask(event) {
+  event.preventDefault();
+  const payload = {
+    title: document.querySelector("#taskTitle").value.trim(),
+    clientId: document.querySelector("#taskClient").value,
+    terminalRef: document.querySelector("#taskTerminal").value.trim(),
+    priority: document.querySelector("#taskPriority").value,
+    description: document.querySelector("#taskDescription").value.trim()
+  };
+  if (!payload.title || !payload.description) return;
+  const button = event.target.querySelector("button[type='submit']");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Отправляем...";
+  }
+  try {
+    const response = await requestJson("/api/tasks", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    });
+    tasks = response.tasks || [response.task, ...tasks].filter(Boolean);
+    event.target.reset();
+    renderTaskClientOptions();
+    renderTasks();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Отправить задачу";
+    }
+  }
+}
+
+async function resendTask(taskId) {
+  const button = document.querySelector(`[data-resend-task="${CSS.escape(taskId)}"]`);
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Отправляем...";
+  }
+  try {
+    const response = await requestJson(`/api/tasks/${encodeURIComponent(taskId)}/send`, { method: "POST" });
+    tasks = response.tasks || tasks.map(task => task.id === response.task?.id ? response.task : task);
+    renderTasks();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Отправить";
+    }
+  }
+}
+
 function getTerminalStats() {
   const source = dashboard.terminalStats || {};
   const total = Number(source.total || 0);
@@ -499,9 +625,12 @@ function renderAvailabilityIntraday() {
   const current = samples.at(-1) || analytics.history?.line?.current || { available: 0, percent: 0 };
   const previous = samples.at(-2) || analytics.history?.line?.previous || current;
   const values = samples.map(sample => Number(sample.available || 0));
-  const min = values.length ? Math.min(...values) : Number(current.available || 0);
-  const max = values.length ? Math.max(...values) : Number(current.available || 0);
-  const delta = Number(current.available || 0) - Number(previous.available || 0);
+  const daily = range === "24h" ? analytics.history?.line?.daily : null;
+  const min = daily ? Number(daily.min || 0) : (values.length ? Math.min(...values) : Number(current.available || 0));
+  const max = daily ? Number(daily.max || 0) : (values.length ? Math.max(...values) : Number(current.available || 0));
+  const delta = daily
+    ? Number(current.available || daily.current || 0) - Number(daily.first || 0)
+    : Number(current.available || 0) - Number(previous.available || 0);
   const points = buildLinePoints(samples, 540, 190);
   container.innerHTML = `
     <div class="dashboard-panel-head">
@@ -892,6 +1021,7 @@ function showView(viewId) {
   const titles = {
     dashboardView: "Dashboard доступности системы",
     clientsView: "Клиентская база",
+    tasksView: "Задачи",
     stoppedClientsView: "Снятые клиенты",
     terminalsView: "Статусы терминалов",
     clientDetailView: "Карточка клиента"
@@ -901,6 +1031,12 @@ function showView(viewId) {
   document.querySelectorAll(".nav-button").forEach(button => {
     button.classList.toggle("active", button.dataset.view === navView);
   });
+  if (viewId === "tasksView") {
+    loadTasks().catch(error => {
+      const table = document.querySelector("#tasksTable");
+      if (table) table.innerHTML = `<tr><td colspan="6"><div class="empty-state error">${escapeHtml(error.message)}</div></td></tr>`;
+    });
+  }
 }
 
 function setDefaultTransactionDates() {
@@ -2244,6 +2380,9 @@ document.querySelectorAll(".nav-button").forEach(button => {
 
 document.querySelector("#clientSearch").addEventListener("input", renderClients);
 document.querySelector("#stoppedClientSearch").addEventListener("input", renderStoppedClients);
+document.querySelector("#taskSearch")?.addEventListener("input", renderTasks);
+document.querySelector("#taskForm")?.addEventListener("submit", submitTask);
+document.querySelector("#refreshTasks")?.addEventListener("click", () => loadTasks().catch(error => alert(error.message)));
 document.querySelector("#statusFilter").addEventListener("change", renderTerminals);
 ["#dashboardClientFilter", "#dashboardRegionFilter", "#dashboardStatusFilter"].forEach(selector => {
   document.querySelector(selector)?.addEventListener("change", () => loadData(true));
@@ -2371,6 +2510,12 @@ document.addEventListener("click", event => {
   const statusListButton = event.target.closest("[data-status-list]");
   if (statusListButton) {
     openStatusList(statusListButton.dataset.statusList);
+    return;
+  }
+
+  const resendTaskButton = event.target.closest("[data-resend-task]");
+  if (resendTaskButton) {
+    resendTask(resendTaskButton.dataset.resendTask);
     return;
   }
 

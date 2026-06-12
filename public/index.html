@@ -37,6 +37,7 @@
       </div>
       <button class="nav-button active admin-only" data-view="dashboard">Dashboard</button>
       <button class="nav-button" data-view="clients">Клиенты и оплаты</button>
+      <button class="nav-button" data-view="tasks">Задачи</button>
       <button class="nav-button admin-only" data-view="stoppedClients">Снятые клиенты</button>
       <button class="nav-button" data-view="terminals">Статусы терминалов</button>
     </aside>
@@ -88,6 +89,76 @@
         </section>
         <section class="status-analytics-grid" id="statusAnalytics"></section>
         <section class="dashboard-panel top-clients-panel" id="topClientsDashboard"></section>
+      </section>
+
+      <section class="view" id="tasksView">
+        <div class="section-head">
+          <div>
+            <h2>Задачи</h2>
+            <p class="section-subtitle">Создание задач для службы поддержки TermT</p>
+          </div>
+          <div class="section-actions">
+            <button type="button" id="refreshTasks">Обновить</button>
+          </div>
+        </div>
+
+        <section class="task-layout">
+          <form class="task-form" id="taskForm">
+            <h3>Новая задача</h3>
+            <label>
+              Тема
+              <input id="taskTitle" type="text" placeholder="Например: не работает оплата на терминале" required />
+            </label>
+            <label>
+              Клиент
+              <select id="taskClient">
+                <option value="">Без привязки к клиенту</option>
+              </select>
+            </label>
+            <div class="task-form-grid">
+              <label>
+                Номер терминала
+                <input id="taskTerminal" type="text" placeholder="Unit ID / серийный / TID" />
+              </label>
+              <label>
+                Приоритет
+                <select id="taskPriority">
+                  <option value="normal">Обычный</option>
+                  <option value="high">Высокий</option>
+                  <option value="urgent">Срочный</option>
+                </select>
+              </label>
+            </div>
+            <label>
+              Описание
+              <textarea id="taskDescription" rows="6" placeholder="Опишите проблему, адрес, контакт и что нужно сделать" required></textarea>
+            </label>
+            <p class="task-hint" id="taskIntegrationHint"></p>
+            <button type="submit">Отправить задачу</button>
+          </form>
+
+          <div class="task-list-panel">
+            <div class="section-head compact">
+              <h3>История задач</h3>
+              <input id="taskSearch" type="search" placeholder="Поиск по задачам" />
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Дата</th>
+                    <th>Задача</th>
+                    <th>Клиент</th>
+                    <th>Терминал</th>
+                    <th>Статус</th>
+                    <th>Действие</th>
+                  </tr>
+                </thead>
+                <tbody id="tasksTable"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
       </section>
 
       <section class="view" id="clientsView">
