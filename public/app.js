@@ -11,6 +11,7 @@ let clientTransactionsLoadingClientId = null;
 let clientTransactionsRequestSeq = 0;
 let clientReportRequestSeq = 0;
 let activeClientId = null;
+let editingClientId = null;
 let activeViewerClientId = null;
 let activeViewerTerminalId = null;
 let activeTerminalTransactionContext = null;
@@ -1586,11 +1587,14 @@ function renderActions(client) {
       ? `<button class="ghost restore-button" data-service-restore="${escapeAttr(client.id)}" data-client-name="${escapeAttr(client.name)}">Вернуть на обслуживание</button>`
       : `<button class="ghost stop-service-button" data-service-stop="${escapeAttr(client.id)}" data-client-name="${escapeAttr(client.name)}">Снят с обслуживания</button>`
     : "";
+  const editButton = currentUser?.role === "admin"
+    ? `<button class="ghost" data-edit-client="${escapeAttr(client.id)}">Изменить</button>`
+    : "";
   const deleteButton = currentUser?.role === "admin"
     ? `<button class="ghost danger-button" data-delete-client="${escapeAttr(client.id)}" data-client-name="${escapeAttr(client.name)}">\u0423\u0434\u0430\u043b\u0438\u0442\u044c</button>`
     : "";
   const stackClass = isMainAdmin ? "action-stack action-stack-column" : "action-stack";
-  return `<div class="${stackClass}">${qrButton}${manualButton}${serviceButton}${deleteButton}</div>`;
+  return `<div class="${stackClass}">${qrButton}${manualButton}${editButton}${serviceButton}${deleteButton}</div>`;
 }
 
 function renderModeCell(client) {
@@ -1841,7 +1845,9 @@ async function submitPayment(event) {
   await loadData();
 }
 
-async function openClientDialog() {
+async function openClientDialog(clientId = "") {
+  const editedClient = clientId ? dashboard?.clients?.find(client => client.id === clientId) : null;
+  editingClientId = editedClient?.id || null;
   const select = document.querySelector("#clientTms");
   const search = document.querySelector("#clientTmsSearch");
   select.innerHTML = `<option value="">Загружаем TMS из Vendotek...</option>`;
@@ -1903,8 +1909,10 @@ async function openClientDialog() {
   const panel = document.querySelector("#clientTmsPanel");
   const search = document.querySelector("#clientTmsPanelSearch");
   const list = document.querySelector("#clientTmsList");
+  const title = document.querySelector("#clientDialog h2");
+  const description = document.querySelector("#clientDialog p");
 
-  input.value = "";
+  input.value = editedClient?.tms || editedClient?.id || "";
   button.disabled = true;
   button.setAttribute("aria-expanded", "false");
   buttonText.textContent = "Загружаем TMS из Vendotek...";
@@ -1912,11 +1920,18 @@ async function openClientDialog() {
   list.innerHTML = "";
   vendotekClientOptions = [];
 
-  document.querySelector("#clientInn").value = "";
-  document.querySelector("#clientOwnerPhone").value = "";
-  document.querySelector("#clientExtraPhone").value = "";
-  document.querySelector("#clientContractNumber").value = "";
-  document.querySelector("#clientName").value = "";
+  title.textContent = editedClient ? "Изменить клиента" : "Добавить клиента";
+  description.textContent = editedClient
+    ? "Измените данные клиентской карточки и при необходимости привязку к TMS."
+    : "Заполните данные клиента и привяжите его к TMS из Vendotek.";
+  if (input.value) {
+    buttonText.textContent = `${editedClient?.vendotekName || editedClient?.name || "TMS"} (${input.value})`;
+  }
+  document.querySelector("#clientInn").value = editedClient?.inn || "";
+  document.querySelector("#clientOwnerPhone").value = editedClient?.ownerPhone || "";
+  document.querySelector("#clientExtraPhone").value = editedClient?.extraPhone || "";
+  document.querySelector("#clientContractNumber").value = editedClient?.contractNumber || "";
+  document.querySelector("#clientName").value = editedClient?.name || "";
   search.value = "";
   search.disabled = true;
   document.querySelector("#clientMessage").textContent = "";
@@ -1982,17 +1997,22 @@ async function submitClient(event) {
   message.classList.remove("error");
 
   try {
-    await requestJson("/api/clients", {
-      method: "POST",
-      body: JSON.stringify({
-        inn: document.querySelector("#clientInn").value,
-        ownerPhone: document.querySelector("#clientOwnerPhone").value,
-        extraPhone: document.querySelector("#clientExtraPhone").value,
-        contractNumber: document.querySelector("#clientContractNumber").value,
-        name: document.querySelector("#clientName").value,
-        tms: document.querySelector("#clientTms").value
-      })
+    const payload = {
+      inn: document.querySelector("#clientInn").value,
+      ownerPhone: document.querySelector("#clientOwnerPhone").value,
+      extraPhone: document.querySelector("#clientExtraPhone").value,
+      contractNumber: document.querySelector("#clientContractNumber").value,
+      name: document.querySelector("#clientName").value,
+      tms: document.querySelector("#clientTms").value
+    };
+    const response = await requestJson(editingClientId ? `/api/clients/${encodeURIComponent(editingClientId)}` : "/api/clients", {
+      method: editingClientId ? "PATCH" : "POST",
+      body: JSON.stringify(payload)
     });
+    if (activeClientId === editingClientId && response.client?.id) {
+      activeClientId = response.client.id;
+    }
+    editingClientId = null;
     document.querySelector("#clientDialog").close();
     await loadData(true);
   } catch (error) {
@@ -2407,7 +2427,7 @@ document.querySelector("#refreshData").addEventListener("click", async () => {
   }
   await refreshActiveClientTerminals();
 });
-document.querySelector("#addClientButton").addEventListener("click", openClientDialog);
+document.querySelector("#addClientButton").addEventListener("click", () => openClientDialog());
 document.querySelector("#clientTmsPanelSearch").addEventListener("input", event => renderVendotekClientSelect(event.target.value));
 document.querySelector("#clientTmsButton").addEventListener("click", () => {
   const panel = document.querySelector("#clientTmsPanel");
@@ -2420,6 +2440,9 @@ document.querySelector("#clientTmsButton").addEventListener("click", () => {
 });
 document.querySelector("#closeDialog").addEventListener("click", () => document.querySelector("#paymentDialog").close());
 document.querySelector("#closeClientDialog").addEventListener("click", () => document.querySelector("#clientDialog").close());
+document.querySelector("#clientDialog").addEventListener("close", () => {
+  editingClientId = null;
+});
 document.querySelector("#backToClients").addEventListener("click", () => showView("clientsView"));
 document.querySelector("#closeDocumentDialog").addEventListener("click", () => document.querySelector("#documentDialog").close());
 document.querySelector("#closeDocumentViewer").addEventListener("click", () => document.querySelector("#documentViewerDialog").close());
@@ -2551,6 +2574,12 @@ document.addEventListener("click", event => {
   const deleteClientButton = event.target.closest("[data-delete-client]");
   if (deleteClientButton) {
     deleteClientCard(deleteClientButton.dataset.deleteClient, deleteClientButton.dataset.clientName);
+    return;
+  }
+
+  const editClientButton = event.target.closest("[data-edit-client]");
+  if (editClientButton) {
+    openClientDialog(editClientButton.dataset.editClient);
     return;
   }
 

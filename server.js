@@ -1235,6 +1235,86 @@ function saveLinkedClient(db, body, vendotekOrganizations) {
   return client;
 }
 
+function moveObjectPrefixKeys(source, oldPrefix, newPrefix) {
+  for (const key of Object.keys(source || {})) {
+    if (!key.startsWith(oldPrefix)) continue;
+    const nextKey = `${newPrefix}${key.slice(oldPrefix.length)}`;
+    source[nextKey] = source[key];
+    delete source[key];
+  }
+}
+
+function renameClientReferences(db, oldId, newId) {
+  if (oldId === newId) return;
+  if (db.billingModes?.[oldId] !== undefined) {
+    db.billingModes[newId] = db.billingModes[oldId];
+    delete db.billingModes[oldId];
+  }
+  moveObjectPrefixKeys(db.terminalBillingModes, `${oldId}::`, `${newId}::`);
+  moveObjectPrefixKeys(db.terminalCustomRates, `${oldId}::`, `${newId}::`);
+  moveObjectPrefixKeys(db.terminalDocuments, `${oldId}::`, `${newId}::`);
+  for (const payment of db.qrPayments || []) {
+    if (payment.clientId === oldId) payment.clientId = newId;
+  }
+  for (const command of db.terminalPaymentCommands || []) {
+    if (command.clientId === oldId) command.clientId = newId;
+  }
+  if (db.vendotekTransactions?.[oldId]) {
+    db.vendotekTransactions[newId] = db.vendotekTransactions[oldId].map(transaction => ({
+      ...transaction,
+      id: String(transaction.id || "").replace(`${oldId}:`, `${newId}:`),
+      clientId: newId
+    }));
+    delete db.vendotekTransactions[oldId];
+  }
+  if (db.vendotekTransactionSync?.[oldId]) {
+    db.vendotekTransactionSync[newId] = db.vendotekTransactionSync[oldId];
+    delete db.vendotekTransactionSync[oldId];
+  }
+}
+
+function updateLinkedClient(db, clientId, body, vendotekOrganizations) {
+  const client = db.clients.find(item => item.id === clientId);
+  if (!client) {
+    throw new Error("Клиент не найден");
+  }
+
+  const inn = String(body.inn || "").trim();
+  const contractNumber = String(body.contractNumber || "").trim();
+  const ownerPhone = String(body.ownerPhone || "").trim();
+  const extraPhone = String(body.extraPhone || "").trim();
+  const name = String(body.name || "").trim();
+  const tms = String(body.tms || body.vendotekOrg || "").trim();
+
+  if (!inn || !name || !tms) {
+    throw new Error("Заполните ИНН, наименование и привязку к Vendotek/TMS");
+  }
+
+  const vendotekOrg = vendotekOrganizations.find(org => org.name === tms || org.id === tms);
+  if (!vendotekOrg) {
+    throw new Error("Выбранный TMS не найден в Vendotek");
+  }
+
+  const newId = vendotekOrg.name;
+  if (newId !== clientId && db.clients.some(item => item.id === newId)) {
+    throw new Error("К этому TMS уже привязана другая карточка клиента");
+  }
+
+  renameClientReferences(db, clientId, newId);
+  client.id = newId;
+  client.name = name;
+  client.inn = inn;
+  client.contractNumber = contractNumber;
+  client.ownerPhone = ownerPhone;
+  client.extraPhone = extraPhone;
+  client.contact = ownerPhone || extraPhone;
+  client.tms = vendotekOrg.name;
+  client.vendotekName = vendotekOrg.display_name || vendotekOrg.name;
+  client.updatedAt = new Date().toISOString();
+  db.billingModes[client.id] ||= DEFAULT_BILLING_MODE;
+  return client;
+}
+
 function addTerminalDocument(db, body) {
   const clientId = String(body.clientId || "").trim();
   const terminalId = String(body.terminalId || "").trim();
@@ -2544,6 +2624,30 @@ async function handleApi(req, res, url) {
       return sendJson(res, 201, { client });
     } catch (error) {
       return sendJson(res, 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "PATCH" && url.pathname.startsWith("/api/clients/") && !url.pathname.includes("/terminals/") && !url.pathname.endsWith("/service-status") && !url.pathname.endsWith("/billing-mode")) {
+    if (session.role !== "admin") {
+      return sendJson(res, 403, { message: "Менять карточки клиентов может только админ" });
+    }
+
+    const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace(/\/$/, ""));
+    const body = await collectBody(req);
+    try {
+      const organizations = await fetchVendotekOrganizations(false);
+      const client = updateLinkedClient(db, clientId, body, organizations);
+      writeDb(db);
+      return sendJson(res, 200, {
+        client: clientSummary({
+          ...client,
+          terminals: client.terminals || [],
+          payments: client.payments || []
+        })
+      });
+    } catch (error) {
+      const statusCode = error.message === "Клиент не найден" ? 404 : 400;
+      return sendJson(res, statusCode, { message: error.message });
     }
   }
 
