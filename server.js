@@ -7,6 +7,7 @@ const XLSX = require("xlsx");
 const AdmZip = require("adm-zip");
 const { VendotekClient } = require("./vendotekClient");
 const { BepayClient } = require("./bepayClient");
+const { createSqlStore } = require("./db");
 
 loadEnv();
 
@@ -14,6 +15,8 @@ const PORT = Number(process.env.PORT || 3000);
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, "public");
 const DB_PATH = path.join(ROOT, "data", "db.json");
+const SQL_DB_PATH = path.join(ROOT, "data", process.env.SQLITE_DB_FILE || "app.sqlite3");
+const USE_SQL_DB = process.env.USE_SQL_DB !== "false";
 const CACHE_TTL_MS = Number(process.env.VENDOTEK_CACHE_TTL_MS || 5 * 60 * 1000);
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || process.env.VENDOTEK_EMAIL || "dr.carter84@gmail.com").toLowerCase();
 const BEPAY_QR_STATUS_POLL_MS = Number(process.env.BEPAY_QR_STATUS_POLL_MS || 10_000);
@@ -59,6 +62,19 @@ const mimeTypes = {
   ".json": "application/json; charset=utf-8"
 };
 
+let sqlStore = null;
+
+function getSqlStore() {
+  if (!sqlStore) {
+    sqlStore = createSqlStore({
+      dbPath: SQL_DB_PATH,
+      legacyJsonPath: DB_PATH,
+      normalizeDb
+    });
+  }
+  return sqlStore;
+}
+
 function loadEnv() {
   const envPath = path.join(__dirname, ".env");
   if (!fs.existsSync(envPath)) return;
@@ -78,6 +94,8 @@ function loadEnv() {
 }
 
 function readDb() {
+  if (USE_SQL_DB) return getSqlStore().readDb();
+
   if (!fs.existsSync(DB_PATH)) {
     fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
     writeDb({});
@@ -86,6 +104,11 @@ function readDb() {
 }
 
 function writeDb(db) {
+  if (USE_SQL_DB) {
+    getSqlStore().writeDb(db);
+    return;
+  }
+
   fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), "utf8");
 }
 
@@ -106,6 +129,27 @@ function normalizeDb(db) {
   db.sessions ||= {};
   return db;
 }
+
+function closeSqlStore() {
+  if (!sqlStore) return;
+  try {
+    sqlStore.close();
+  } catch (error) {
+    console.error("Failed to close SQL store", error);
+  } finally {
+    sqlStore = null;
+  }
+}
+
+process.once("beforeExit", closeSqlStore);
+process.once("SIGINT", () => {
+  closeSqlStore();
+  process.exit(0);
+});
+process.once("SIGTERM", () => {
+  closeSqlStore();
+  process.exit(0);
+});
 
 function sendJson(res, statusCode, payload, headers = {}) {
   res.writeHead(statusCode, {
