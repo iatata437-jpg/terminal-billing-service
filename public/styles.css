@@ -1252,7 +1252,7 @@ table {
 
 #clientsView table,
 #stoppedClientsView table {
-  min-width: 1180px;
+  min-width: 1280px;
   table-layout: fixed;
 }
 
@@ -1282,20 +1282,20 @@ table {
 #clientsView td:nth-child(4),
 #stoppedClientsView th:nth-child(4),
 #stoppedClientsView td:nth-child(4) {
-  width: 210px;
+  width: 235px;
 }
 
 #clientsView td:nth-child(4),
 #stoppedClientsView td:nth-child(4) {
-  white-space: nowrap;
+  white-space: normal;
 }
 
 #clientsView td:nth-child(4) .client-meta,
 #stoppedClientsView td:nth-child(4) .client-meta {
-  display: inline;
-  margin-top: 0;
-  margin-left: 10px;
-  max-width: 140px;
+  display: block;
+  margin-top: 7px;
+  margin-left: 0;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1324,7 +1324,7 @@ table {
 #clientsView td:nth-child(8),
 #stoppedClientsView th:nth-child(8),
 #stoppedClientsView td:nth-child(8) {
-  width: 185px;
+  width: 210px;
 }
 
 #clientsView tbody td,
@@ -1332,6 +1332,77 @@ table {
   vertical-align: top;
   padding-top: 18px;
   padding-bottom: 18px;
+}
+
+@media (max-width: 1500px) {
+  #clientsView table,
+  #stoppedClientsView table {
+    min-width: 1220px;
+  }
+
+  #clientsView th:nth-child(1),
+  #clientsView td:nth-child(1),
+  #stoppedClientsView th:nth-child(1),
+  #stoppedClientsView td:nth-child(1) {
+    width: 110px;
+  }
+
+  #clientsView th:nth-child(2),
+  #clientsView td:nth-child(2),
+  #stoppedClientsView th:nth-child(2),
+  #stoppedClientsView td:nth-child(2) {
+    width: 240px;
+  }
+
+  #clientsView th:nth-child(4),
+  #clientsView td:nth-child(4),
+  #stoppedClientsView th:nth-child(4),
+  #stoppedClientsView td:nth-child(4) {
+    width: 210px;
+  }
+
+  #clientsView th:nth-child(8),
+  #clientsView td:nth-child(8),
+  #stoppedClientsView th:nth-child(8),
+  #stoppedClientsView td:nth-child(8) {
+    width: 190px;
+  }
+}
+
+@media (max-width: 1100px) {
+  #clientsView table,
+  #stoppedClientsView table {
+    min-width: 1080px;
+  }
+
+  #clientsView th,
+  #clientsView td,
+  #stoppedClientsView th,
+  #stoppedClientsView td {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  #clientsView th:nth-child(2),
+  #clientsView td:nth-child(2),
+  #stoppedClientsView th:nth-child(2),
+  #stoppedClientsView td:nth-child(2) {
+    width: 220px;
+  }
+
+  #clientsView th:nth-child(4),
+  #clientsView td:nth-child(4),
+  #stoppedClientsView th:nth-child(4),
+  #stoppedClientsView td:nth-child(4) {
+    width: 190px;
+  }
+
+  #clientsView th:nth-child(8),
+  #clientsView td:nth-child(8),
+  #stoppedClientsView th:nth-child(8),
+  #stoppedClientsView td:nth-child(8) {
+    width: 175px;
+  }
 }
 
 th,
@@ -2380,24 +2451,27 @@ button.ghost {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .action-stack button {
-  flex: 0 0 auto;
-  width: auto;
-  min-width: 118px;
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .action-stack .stop-service-button,
 .action-stack .restore-button {
-  min-width: 170px;
+  min-width: 0;
 }
 
 .action-stack-column {
   flex-direction: column;
   align-items: stretch;
-  width: 190px;
+  width: min(190px, 100%);
 }
 
 .action-stack-column button,
