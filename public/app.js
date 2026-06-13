@@ -1817,34 +1817,79 @@ function readFileAsDataUrl(file) {
 
 function openPayment(clientId) {
   const client = dashboard.clients.find(item => item.id === clientId);
+  if (!client) return;
+
   document.querySelector("#paymentClientId").value = client.id;
   document.querySelector("#paymentClientId").dataset.name = client.name;
-  document.querySelector("#paymentClient").textContent = `${client.name}: ${client.terminalCount} терминал(ов), к оплате ${formatMoney(client.requiredAmount)}`;
+  document.querySelector("#paymentClient").textContent = `${client.name}: ${client.terminalCount} \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b(\u043e\u0432), \u043a \u043e\u043f\u043b\u0430\u0442\u0435 ${formatMoney(client.requiredAmount)}`;
   document.querySelector("#paymentAmount").value = Math.max(client.balance, client.requiredAmount);
-  document.querySelector("#paymentNote").value = `Оплата за ${dashboard.period}`;
+  document.querySelector("#paymentNote").value = `\u041e\u043f\u043b\u0430\u0442\u0430 \u0437\u0430 ${dashboard.period}`;
   document.querySelector("#paymentDialog").showModal();
 }
 
 async function submitPayment(event) {
   event.preventDefault();
 
+  const form = event.currentTarget;
+  const submitButton = form.querySelector('button[type="submit"]');
+  const originalText = submitButton?.textContent || "";
   const clientInput = document.querySelector("#paymentClientId");
-  await requestJson("/api/payments", {
-    method: "POST",
-    body: JSON.stringify({
-      clientId: clientInput.value,
-      clientName: clientInput.dataset.name,
-      amount: Number(document.querySelector("#paymentAmount").value),
-      method: document.querySelector("#paymentMethod").value,
-      note: document.querySelector("#paymentNote").value,
-      period: dashboard.period
-    })
-  });
+  const amount = Number(document.querySelector("#paymentAmount").value);
+  const payload = {
+    clientId: clientInput.value,
+    clientName: clientInput.dataset.name,
+    amount,
+    method: document.querySelector("#paymentMethod").value,
+    note: document.querySelector("#paymentNote").value,
+    period: dashboard.period
+  };
 
-  document.querySelector("#paymentDialog").close();
-  await loadData();
+  try {
+    if (submitButton) {
+      submitButton.disabled = true;
+      submitButton.textContent = "\u0421\u043e\u0445\u0440\u0430\u043d\u044f\u0435\u043c...";
+    }
+
+    const response = await requestJson("/api/payments", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    });
+    applyLocalPayment(payload.clientId, response.payment || {
+      id: `local-${Date.now()}`,
+      period: payload.period,
+      amount,
+      method: payload.method,
+      paidAt: new Date().toISOString(),
+      note: payload.note
+    });
+
+    document.querySelector("#paymentDialog").close();
+  } catch (error) {
+    window.alert(error.message);
+  } finally {
+    if (submitButton) {
+      submitButton.disabled = false;
+      submitButton.textContent = originalText;
+    }
+  }
 }
 
+function applyLocalPayment(clientId, payment) {
+  const client = dashboard.clients.find(item => item.id === clientId);
+  if (!client) return;
+
+  client.payments ||= [];
+  client.payments.push(payment);
+  client.paidAmount = Number(client.paidAmount || 0) + Number(payment.amount || 0);
+  recalculateClientBilling(client);
+  recalculateStats();
+  renderDashboard();
+  renderClients();
+  renderStoppedClients();
+  if (activeClientId === client.id) {
+    renderClientProfile(client);
+  }
+}
 async function openClientDialog(clientId = "") {
   const editedClient = clientId ? dashboard?.clients?.find(client => client.id === clientId) : null;
   editingClientId = editedClient?.id || null;
