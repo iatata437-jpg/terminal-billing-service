@@ -82,7 +82,14 @@ async function requestJson(url, options = {}) {
     headers: { "Content-Type": "application/json" },
     ...options
   });
-  const payload = await response.json();
+  const contentType = response.headers.get("content-type") || "";
+  const isJson = contentType.includes("application/json");
+  const payload = isJson ? await response.json() : null;
+  if (!isJson) {
+    const text = await response.text().catch(() => "");
+    const preview = text.replace(/\s+/g, " ").trim().slice(0, 120);
+    throw new Error(`API вернул не JSON: ${requestUrl} (${response.status}). ${preview || "Пустой ответ"}`);
+  }
   if (!response.ok) {
     if (response.status === 401) {
       dashboard = null;
