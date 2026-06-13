@@ -138,6 +138,8 @@ function createSqlStore({
   }
 
   function migrateFromJsonIfNeeded() {
+    if (process.env.MIGRATE_JSON_TO_SQL !== "true") return;
+
     const migrated = statements.getMeta.get("migratedFromJson");
     if (migrated || hasSqlData() || !fs.existsSync(legacyJsonPath)) return;
 
