@@ -1848,61 +1848,6 @@ async function submitPayment(event) {
 async function openClientDialog(clientId = "") {
   const editedClient = clientId ? dashboard?.clients?.find(client => client.id === clientId) : null;
   editingClientId = editedClient?.id || null;
-  const select = document.querySelector("#clientTms");
-  const search = document.querySelector("#clientTmsSearch");
-  select.innerHTML = `<option value="">Загружаем TMS из Vendotek...</option>`;
-  vendotekClientOptions = [];
-  document.querySelector("#clientInn").value = "";
-  document.querySelector("#clientOwnerPhone").value = "";
-  document.querySelector("#clientExtraPhone").value = "";
-  document.querySelector("#clientContractNumber").value = "";
-  document.querySelector("#clientName").value = "";
-  search.value = "";
-  search.disabled = true;
-  document.querySelector("#clientMessage").textContent = "";
-  document.querySelector("#clientMessage").classList.remove("error");
-  document.querySelector("#clientDialog").showModal();
-
-  try {
-    const payload = await requestJson("/api/vendotek/clients");
-    vendotekClientOptions = payload.clients || [];
-    search.disabled = false;
-    renderVendotekClientSelect("");
-    const options = payload.clients
-    .map(client => `
-      <option value="${escapeAttr(client.id)}">
-        ${escapeHtml(client.name)} (${escapeHtml(client.orgCode || client.id)})
-      </option>
-    `).join("");
-    renderVendotekClientSelect(search.value);
-    select.innerHTML = `<option value="">Выберите TMS из Vendotek</option>${options}`;
-  } catch (error) {
-    select.innerHTML = `<option value="">Не удалось загрузить TMS</option>`;
-    document.querySelector("#clientMessage").textContent = error.message;
-    document.querySelector("#clientMessage").classList.add("error");
-  }
-}
-
-function renderVendotekClientSelect(query) {
-  const select = document.querySelector("#clientTms");
-  const normalizedQuery = String(query || "").trim().toLowerCase();
-  const filtered = vendotekClientOptions.filter(client => {
-    const haystack = `${client.name || ""} ${client.orgCode || ""} ${client.id || ""} ${client.legalName || ""}`.toLowerCase();
-    return haystack.includes(normalizedQuery);
-  });
-  const options = filtered.slice(0, 120).map(client => `
-    <option value="${escapeAttr(client.id)}">
-      ${escapeHtml(client.name)} (${escapeHtml(client.orgCode || client.id)})
-    </option>
-  `).join("");
-  const suffix = filtered.length > 120 ? ` Показано 120 из ${filtered.length}` : "";
-  const placeholder = normalizedQuery
-    ? `Найдено: ${filtered.length}.${suffix}`
-    : "Выберите TMS из Vendotek";
-  select.innerHTML = `<option value="">${placeholder}</option>${options}`;
-}
-
-async function openClientDialog() {
   const input = document.querySelector("#clientTms");
   const button = document.querySelector("#clientTmsButton");
   const buttonText = document.querySelector("#clientTmsButtonText");
