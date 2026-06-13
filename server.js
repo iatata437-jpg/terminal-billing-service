@@ -161,6 +161,12 @@ function sendJson(res, statusCode, payload, headers = {}) {
   res.end(JSON.stringify(payload));
 }
 
+function requireAdmin(session, res, message) {
+  if (session.role === "admin") return true;
+  sendJson(res, 403, { message });
+  return false;
+}
+
 function sendBuffer(res, statusCode, buffer, headers = {}) {
   res.writeHead(statusCode, {
     "Cache-Control": "no-store",
@@ -2609,9 +2615,7 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "GET" && url.pathname === "/api/vendotek/clients") {
-    if (session.role !== "admin") {
-      return sendJson(res, 403, { message: "Список TMS может открыть только админ" });
-    }
+    if (!requireAdmin(session, res, "Список TMS может открыть только админ")) return;
 
     try {
       const organizations = await fetchVendotekOrganizations(url.searchParams.get("refresh") === "1");
@@ -2631,9 +2635,7 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "POST" && url.pathname === "/api/payments") {
-    if (session.role !== "admin") {
-      return sendJson(res, 403, { message: "Принимать оплату может только админ" });
-    }
+    if (!requireAdmin(session, res, "Принимать оплату может только админ")) return;
 
     const body = await collectBody(req);
     const amount = Number(body.amount);
@@ -2657,9 +2659,7 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "POST" && url.pathname === "/api/clients") {
-    if (session.role !== "admin") {
-      return sendJson(res, 403, { message: "Добавлять клиентов может только админ" });
-    }
+    if (!requireAdmin(session, res, "Добавлять клиентов может только админ")) return;
 
     const body = await collectBody(req);
     try {
@@ -2673,9 +2673,7 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "PATCH" && url.pathname.startsWith("/api/clients/") && !url.pathname.includes("/terminals/") && !url.pathname.endsWith("/service-status") && !url.pathname.endsWith("/billing-mode")) {
-    if (session.role !== "admin") {
-      return sendJson(res, 403, { message: "Менять карточки клиентов может только админ" });
-    }
+    if (!requireAdmin(session, res, "Менять карточки клиентов может только админ")) return;
 
     const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace(/\/$/, ""));
     const body = await collectBody(req);
@@ -2697,9 +2695,7 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "PATCH" && url.pathname.startsWith("/api/clients/") && url.pathname.endsWith("/service-status")) {
-    if (session.role !== "admin") {
-      return sendJson(res, 403, { message: "Менять статус обслуживания может только админ" });
-    }
+    if (!requireAdmin(session, res, "Менять статус обслуживания может только админ")) return;
 
     const clientId = decodeURIComponent(url.pathname
       .replace("/api/clients/", "")
@@ -2722,9 +2718,7 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "DELETE" && url.pathname.startsWith("/api/clients/")) {
-    if (session.role !== "admin") {
-      return sendJson(res, 403, { message: "Удалять карточки может только админ" });
-    }
+    if (!requireAdmin(session, res, "Удалять карточки может только админ")) return;
 
     const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace(/\/$/, ""));
     const deleted = deleteLocalClient(db, clientId);

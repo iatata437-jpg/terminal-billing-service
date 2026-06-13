@@ -174,11 +174,19 @@ async function loadData(force = false, fast = false) {
   terminals = dashboard.terminals || dashboard.clients.flatMap(client =>
     client.terminals.map(terminal => ({ ...terminal, clientId: client.id, clientName: client.name }))
   );
-  renderDashboard();
-  renderClients();
-  renderStoppedClients();
+  renderDashboardViews();
   renderTerminals();
   showClientStartView();
+}
+
+function renderClientTables() {
+  renderClients();
+  renderStoppedClients();
+}
+
+function renderDashboardViews() {
+  renderDashboard();
+  renderClientTables();
 }
 
 function getDashboardFilterQuery() {
@@ -221,6 +229,37 @@ function showClientStartView() {
   if (!dashboard.clients.length) {
     showView("clientsView");
   }
+}
+
+function rebuildTerminalIndex() {
+  terminals = dashboard.clients.flatMap(client =>
+    (client.terminals || []).map(terminal => ({ ...terminal, clientId: client.id, clientName: client.name }))
+  );
+}
+
+function updateDashboardClient(client) {
+  const index = dashboard.clients.findIndex(item => item.id === client.id);
+  if (index !== -1) {
+    dashboard.clients[index] = client;
+  }
+  rebuildTerminalIndex();
+}
+
+function renderClientDetailHeader(client) {
+  document.querySelector("#clientDetailTitle").textContent = client.name;
+  document.querySelector("#clientDetailMeta").textContent = [
+    client.inn ? `\u0418\u041d\u041d ${client.inn}` : "",
+    client.tms ? `TMS ${client.tms}` : client.orgCode,
+    client.vendotekName ? `\u041b\u041a TMS: ${client.vendotekName}` : "",
+    `${client.terminalCount} \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b(\u043e\u0432)`
+  ].filter(Boolean).join(" \u00b7 ");
+}
+
+function renderClientTerminalList(client) {
+  const visibleTerminals = getVisibleClientTerminals(client);
+  document.querySelector("#clientTerminalList").innerHTML = visibleTerminals.length
+    ? visibleTerminals.map(terminal => renderClientTerminal(client, terminal)).join("")
+    : `<div class="empty-state">\u041d\u0435\u0442 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u0432 \u0432 \u0441\u0435\u0442\u0438 \u0438\u043b\u0438 \u0441 \u0430\u043a\u0442\u0438\u0432\u043d\u043e\u0441\u0442\u044c\u044e \u0434\u043e 14 \u0434\u043d\u0435\u0439</div>`;
 }
 
 async function refreshTerminalStatuses() {
@@ -915,105 +954,96 @@ function hideChartTooltip() {
   document.querySelector("#chartTooltip")?.classList.remove("visible");
 }
 
-function renderClients() {
-  const query = document.querySelector("#clientSearch").value.trim().toLowerCase();
-  const clients = dashboard.clients.filter(client => !client.serviceStopped).filter(client => {
-    const haystack = `${client.contractNumber || ""} ${client.name} ${client.inn || ""} ${client.ownerPhone || ""} ${client.extraPhone || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
-    return haystack.includes(query);
-  });
+function buildClientSearchHaystack(client) {
+  return [
+    client.contractNumber,
+    client.name,
+    client.inn,
+    client.ownerPhone,
+    client.extraPhone,
+    client.tms,
+    client.city,
+    client.contact
+  ].filter(Boolean).join(" ").toLowerCase();
+}
 
-  if (!clients.length) {
-    document.querySelector("#clientsTable").innerHTML = `
-      <tr>
-        <td colspan="8">
-          <div class="empty-state">${currentUser?.role === "client"
-            ? "Для вашего Vendotek-логина еще не создана карточка в нашей системе. Администратор должен добавить клиента и привязать его к TMS."
-            : "Клиенты не найдены"}</div>
-        </td>
-      </tr>
-    `;
-    return;
+function getFilteredClients(stopped, searchSelector) {
+  const query = document.querySelector(searchSelector)?.value.trim().toLowerCase() || "";
+  return dashboard.clients
+    .filter(client => Boolean(client.serviceStopped) === stopped)
+    .filter(client => buildClientSearchHaystack(client).includes(query));
+}
+
+function renderEmptyClientRows(message) {
+  return `
+    <tr>
+      <td colspan="8"><div class="empty-state">${message}</div></td>
+    </tr>
+  `;
+}
+
+function renderClientMeta(client, stopped) {
+  const parts = [
+    client.inn ? `ИНН ${client.inn}` : "",
+    client.tms ? `TMS ${client.tms}` : client.orgCode,
+    client.legalName,
+    client.city,
+    stopped ? (client.serviceStoppedAt ? `Снят: ${formatDate(client.serviceStoppedAt)}` : "") : client.contact
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
+function getClientStatusBadge(client, stopped) {
+  if (stopped) {
+    return { className: "stopped-dark", text: "Снят с обслуживания" };
   }
+  return client.isPaid
+    ? { className: "ok", text: "Оплачено" }
+    : { className: "danger", text: `Долг ${formatMoney(client.balance)}` };
+}
 
-  document.querySelector("#clientsTable").innerHTML = clients.map(client => {
-    const statusClass = client.serviceStopped ? "muted" : (client.isPaid ? "ok" : "danger");
-    const statusText = client.serviceStopped
-      ? "Снят с обслуживания"
-      : (client.isPaid ? "Оплачено" : `Долг ${formatMoney(client.balance)}`);
-    const meta = [
-      client.inn ? `ИНН ${client.inn}` : "",
-      client.tms ? `TMS ${client.tms}` : client.orgCode,
-      client.legalName,
-      client.city,
-      client.contact
-    ].filter(Boolean).join(" · ");
-    const action = renderActions(client);
+function renderClientRow(client, stopped = false) {
+  const meta = renderClientMeta(client, stopped);
+  const status = getClientStatusBadge(client, stopped);
+  return `
+    <tr class="clickable-row ${stopped ? "stopped-client-row" : ""}" data-client-row="${escapeAttr(client.id)}">
+      <td><span class="contract-number">${escapeHtml(client.contractNumber || "—")}</span></td>
+      <td>
+        <span class="client-name">${escapeHtml(client.name)}</span>
+        <span class="client-meta">${escapeHtml(meta || (stopped ? "Снят с обслуживания" : "Vendotek"))}</span>
+      </td>
+      <td>${client.terminalCount}</td>
+      <td>${renderModeCell(client)}</td>
+      <td>${formatMoney(client.requiredAmount)}</td>
+      <td>${formatMoney(client.paidAmount)}</td>
+      <td><span class="badge ${status.className}">${status.text}</span></td>
+      <td>${renderActions(client)}</td>
+    </tr>
+  `;
+}
 
-    return `
-      <tr class="clickable-row" data-client-row="${escapeAttr(client.id)}">
-        <td><span class="contract-number">${escapeHtml(client.contractNumber || "—")}</span></td>
-        <td>
-          <span class="client-name">${escapeHtml(client.name)}</span>
-          <span class="client-meta">${escapeHtml(meta || "Vendotek")}</span>
-        </td>
-        <td>${client.terminalCount}</td>
-        <td>${renderModeCell(client)}</td>
-        <td>${formatMoney(client.requiredAmount)}</td>
-        <td>${formatMoney(client.paidAmount)}</td>
-        <td><span class="badge ${statusClass}">${statusText}</span></td>
-        <td>${action}</td>
-      </tr>
-    `;
-  }).join("");
+function renderClientTable(tableSelector, searchSelector, stopped, emptyMessage) {
+  const table = document.querySelector(tableSelector);
+  if (!table) return;
+  const clients = getFilteredClients(stopped, searchSelector);
+  table.innerHTML = clients.length
+    ? clients.map(client => renderClientRow(client, stopped)).join("")
+    : renderEmptyClientRows(emptyMessage);
+}
+
+function renderClients() {
+  renderClientTable(
+    "#clientsTable",
+    "#clientSearch",
+    false,
+    currentUser?.role === "client"
+      ? "Для вашего Vendotek-логина еще не создана карточка в нашей системе. Администратор должен добавить клиента и привязать его к TMS."
+      : "Клиенты не найдены"
+  );
 }
 
 function renderStoppedClients() {
-  const table = document.querySelector("#stoppedClientsTable");
-  const search = document.querySelector("#stoppedClientSearch");
-  if (!table || !search) return;
-
-  const query = search.value.trim().toLowerCase();
-  const clients = dashboard.clients.filter(client => client.serviceStopped).filter(client => {
-    const haystack = `${client.contractNumber || ""} ${client.name} ${client.inn || ""} ${client.ownerPhone || ""} ${client.extraPhone || ""} ${client.tms || ""} ${client.city} ${client.contact}`.toLowerCase();
-    return haystack.includes(query);
-  });
-
-  if (!clients.length) {
-    table.innerHTML = `
-      <tr>
-        <td colspan="8">
-          <div class="empty-state">Снятых клиентов нет</div>
-        </td>
-      </tr>
-    `;
-    return;
-  }
-
-  table.innerHTML = clients.map(client => {
-    const meta = [
-      client.inn ? `ИНН ${client.inn}` : "",
-      client.tms ? `TMS ${client.tms}` : client.orgCode,
-      client.legalName,
-      client.city,
-      client.serviceStoppedAt ? `Снят: ${formatDate(client.serviceStoppedAt)}` : ""
-    ].filter(Boolean).join(" · ");
-
-    return `
-      <tr class="clickable-row stopped-client-row" data-client-row="${escapeAttr(client.id)}">
-        <td><span class="contract-number">${escapeHtml(client.contractNumber || "—")}</span></td>
-        <td>
-          <span class="client-name">${escapeHtml(client.name)}</span>
-          <span class="client-meta">${escapeHtml(meta || "Снят с обслуживания")}</span>
-        </td>
-        <td>${client.terminalCount}</td>
-        <td>${renderModeCell(client)}</td>
-        <td>${formatMoney(client.requiredAmount)}</td>
-        <td>${formatMoney(client.paidAmount)}</td>
-        <td><span class="badge stopped-dark">Снят с обслуживания</span></td>
-        <td>${renderActions(client)}</td>
-      </tr>
-    `;
-  }).join("");
+  renderClientTable("#stoppedClientsTable", "#stoppedClientSearch", true, "Снятых клиентов нет");
 }
 
 function showView(viewId) {
@@ -1150,15 +1180,8 @@ async function openClientDetail(clientId) {
   setDefaultTransactionDates();
   resetClientFinancePanels();
   showClientTab("terminals");
-  document.querySelector("#clientDetailTitle").textContent = client.name;
-  document.querySelector("#clientDetailMeta").textContent = [
-    client.inn ? `ИНН ${client.inn}` : "",
-    client.tms ? `TMS ${client.tms}` : client.orgCode,
-    client.vendotekName ? `ЛК TMS: ${client.vendotekName}` : "",
-    `${client.terminalCount} терминал(ов)`
-  ].filter(Boolean).join(" · ");
-
-  document.querySelector("#clientTerminalList").innerHTML = `<div class="loader">Загружаем терминалы из Vendotek...</div>`;
+  renderClientDetailHeader(client);
+  document.querySelector("#clientTerminalList").innerHTML = '<div class="loader">\u0417\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u043c \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u044b \u0438\u0437 Vendotek...</div>';
   renderClientProfile(client);
   showView("clientDetailView");
 
@@ -1166,34 +1189,16 @@ async function openClientDetail(clientId) {
     const payload = await requestJson(`/api/clients/${encodeURIComponent(clientId)}/terminals`);
     if (activeClientId !== clientId) return;
     const loadedClient = payload.client;
-    const index = dashboard.clients.findIndex(item => item.id === clientId);
-    if (index !== -1) {
-      dashboard.clients[index] = loadedClient;
-    }
-    terminals = dashboard.clients.flatMap(item =>
-      (item.terminals || []).map(terminal => ({ ...terminal, clientId: item.id, clientName: item.name }))
-    );
-    document.querySelector("#clientDetailMeta").textContent = [
-      loadedClient.inn ? `ИНН ${loadedClient.inn}` : "",
-      loadedClient.tms ? `TMS ${loadedClient.tms}` : loadedClient.orgCode,
-      loadedClient.vendotekName ? `ЛК TMS: ${loadedClient.vendotekName}` : "",
-      `${loadedClient.terminalCount} терминал(ов)`
-    ].filter(Boolean).join(" · ");
+    updateDashboardClient(loadedClient);
+    renderClientDetailHeader(loadedClient);
     renderClientProfile(loadedClient);
-    const visibleTerminals = getVisibleClientTerminals(loadedClient);
-    document.querySelector("#clientTerminalList").innerHTML = visibleTerminals.length
-      ? visibleTerminals.map(terminal => renderClientTerminal(loadedClient, terminal)).join("")
-      : `<div class="empty-state">\u041d\u0435\u0442 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u0432 \u0432 \u0441\u0435\u0442\u0438 \u0438\u043b\u0438 \u0441 \u0430\u043a\u0442\u0438\u0432\u043d\u043e\u0441\u0442\u044c\u044e \u0434\u043e 14 \u0434\u043d\u0435\u0439</div>`;
-    renderClientProfile(loadedClient);
+    renderClientTerminalList(loadedClient);
     recalculateStats();
-    renderDashboard();
-    renderClients();
-    renderStoppedClients();
+    renderDashboardViews();
   } catch (error) {
     document.querySelector("#clientTerminalList").innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
   }
 }
-
 async function refreshActiveClientTerminals() {
   const requestClientId = activeClientId;
   if (!requestClientId || clientTerminalsRefreshInFlight) return;
@@ -1204,34 +1209,17 @@ async function refreshActiveClientTerminals() {
     const payload = await requestJson(`/api/clients/${encodeURIComponent(requestClientId)}/terminals`);
     if (activeClientId !== requestClientId) return;
     const loadedClient = payload.client;
-    const index = dashboard.clients.findIndex(item => item.id === requestClientId);
-    if (index !== -1) {
-      dashboard.clients[index] = loadedClient;
-    }
-    terminals = dashboard.clients.flatMap(item =>
-      (item.terminals || []).map(terminal => ({ ...terminal, clientId: item.id, clientName: item.name }))
-    );
-    document.querySelector("#clientDetailMeta").textContent = [
-      loadedClient.inn ? `ИНН ${loadedClient.inn}` : "",
-      loadedClient.tms ? `TMS ${loadedClient.tms}` : loadedClient.orgCode,
-      loadedClient.vendotekName ? `ЛК TMS: ${loadedClient.vendotekName}` : "",
-      `${loadedClient.terminalCount} терминал(ов)`
-    ].filter(Boolean).join(" · ");
-    const visibleTerminals = getVisibleClientTerminals(loadedClient);
-    document.querySelector("#clientTerminalList").innerHTML = visibleTerminals.length
-      ? visibleTerminals.map(terminal => renderClientTerminal(loadedClient, terminal)).join("")
-      : `<div class="empty-state">\u041d\u0435\u0442 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u0432 \u0432 \u0441\u0435\u0442\u0438 \u0438\u043b\u0438 \u0441 \u0430\u043a\u0442\u0438\u0432\u043d\u043e\u0441\u0442\u044c\u044e \u0434\u043e 14 \u0434\u043d\u0435\u0439</div>`;
+    updateDashboardClient(loadedClient);
+    renderClientDetailHeader(loadedClient);
+    renderClientTerminalList(loadedClient);
     recalculateStats();
-    renderDashboard();
-    renderClients();
-    renderStoppedClients();
+    renderDashboardViews();
   } catch {
-    // Автообновление не должно перекрывать карточку ошибкой, если Vendotek кратко не ответил.
+    // Auto-refresh should stay quiet when Vendotek is temporarily unavailable.
   } finally {
     clientTerminalsRefreshInFlight = false;
   }
 }
-
 function renderClientTerminal(client, terminal) {
   const documents = terminal.documents || [];
   const serial = terminal.serialNumber || "не указан";
@@ -1883,9 +1871,7 @@ function applyLocalPayment(clientId, payment) {
   client.paidAmount = Number(client.paidAmount || 0) + Number(payment.amount || 0);
   recalculateClientBilling(client);
   recalculateStats();
-  renderDashboard();
-  renderClients();
-  renderStoppedClients();
+  renderDashboardViews();
   if (activeClientId === client.id) {
     renderClientProfile(client);
   }
@@ -2088,9 +2074,7 @@ function applyLocalServiceStatus(clientId, stopped) {
   }
 
   recalculateStats();
-  renderDashboard();
-  renderClients();
-  renderStoppedClients();
+  renderDashboardViews();
 }
 
 async function updateClientServiceStatus(clientId, clientName, stopped) {
@@ -2250,8 +2234,7 @@ async function updateBillingMode(clientId, clientName, mode) {
     client.balance = client.requiredAmount - client.paidAmount;
     client.isPaid = client.paidAmount >= client.requiredAmount && client.requiredAmount > 0;
     recalculateStats();
-    renderDashboard();
-    renderClients();
+    renderDashboardViews();
   }
 }
 
@@ -2330,9 +2313,7 @@ function renderClientBillingViews(client) {
     .map(item => renderClientTerminal(client, item))
     .join("") || `<div class="empty-state">\u041d\u0435\u0442 \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u0432 \u0432 \u0441\u0435\u0442\u0438 \u0438\u043b\u0438 \u0441 \u0430\u043a\u0442\u0438\u0432\u043d\u043e\u0441\u0442\u044c\u044e \u0434\u043e 14 \u0434\u043d\u0435\u0439</div>`;
   recalculateStats();
-  renderDashboard();
-  renderClients();
-  renderStoppedClients();
+  renderDashboardViews();
 }
 
 function recalculateClientBilling(client) {
