@@ -1366,6 +1366,21 @@ function updateLinkedClient(db, clientId, body, vendotekOrganizations) {
   return client;
 }
 
+function getOrganizationsForClientUpdate(db, clientId, body) {
+  const client = db.clients.find(item => item.id === clientId);
+  if (!client) return null;
+  const requestedTms = String(body.tms || body.vendotekOrg || "").trim();
+  const knownTms = String(client.tms || client.id || "").trim();
+  if (requestedTms && [knownTms, client.id, client.vendotekName].includes(requestedTms)) {
+    return [{
+      id: knownTms,
+      name: knownTms,
+      display_name: client.vendotekName || knownTms
+    }];
+  }
+  return null;
+}
+
 function addTerminalDocument(db, body) {
   const clientId = String(body.clientId || "").trim();
   const terminalId = String(body.terminalId || "").trim();
@@ -2678,7 +2693,7 @@ async function handleApi(req, res, url) {
     const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace(/\/$/, ""));
     const body = await collectBody(req);
     try {
-      const organizations = await fetchVendotekOrganizations(false);
+      const organizations = getOrganizationsForClientUpdate(db, clientId, body) || await fetchVendotekOrganizations(false);
       const client = updateLinkedClient(db, clientId, body, organizations);
       writeDb(db);
       return sendJson(res, 200, {

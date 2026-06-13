@@ -245,6 +245,32 @@ function updateDashboardClient(client) {
   rebuildTerminalIndex();
 }
 
+function applyLocalClientSummary(client, previousId = client?.id) {
+  if (!client?.id) return;
+  const index = dashboard.clients.findIndex(item => item.id === previousId || item.id === client.id);
+  const current = index >= 0 ? dashboard.clients[index] : {};
+  const merged = {
+    ...current,
+    ...client,
+    terminals: current.terminals || client.terminals || [],
+    payments: current.payments || client.payments || []
+  };
+  recalculateClientBilling(merged);
+  if (index >= 0) {
+    dashboard.clients[index] = merged;
+  } else {
+    dashboard.clients.push(merged);
+  }
+  if (activeClientId === previousId) {
+    activeClientId = merged.id;
+    renderClientDetailHeader(merged);
+    renderClientProfile(merged);
+    renderClientTerminalList(merged);
+  }
+  recalculateStats();
+  renderDashboardViews();
+}
+
 function renderClientDetailHeader(client) {
   document.querySelector("#clientDetailTitle").textContent = client.name;
   document.querySelector("#clientDetailMeta").textContent = [
@@ -1971,6 +1997,7 @@ async function submitClient(event) {
   const message = document.querySelector("#clientMessage");
   message.textContent = "Сохраняем клиента...";
   message.classList.remove("error");
+  const previousId = editingClientId;
 
   try {
     const payload = {
@@ -1990,7 +2017,7 @@ async function submitClient(event) {
     }
     editingClientId = null;
     document.querySelector("#clientDialog").close();
-    await loadData(true);
+    applyLocalClientSummary(response.client, previousId || response.client?.id);
   } catch (error) {
     message.textContent = error.message;
     message.classList.add("error");
