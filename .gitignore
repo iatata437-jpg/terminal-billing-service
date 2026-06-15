@@ -5,6 +5,7 @@ data/*.json
 data/*.sqlite
 data/*.sqlite3
 data/*.sqlite3-*
+data/task-attachments/
 !data/.gitkeep
 vmp.*.js
 vendor.*.js

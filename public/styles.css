@@ -262,8 +262,15 @@ h1 {
 
 .task-form-grid {
   display: grid;
-  grid-template-columns: 1fr 160px;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
+}
+
+.field-hint {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 .task-hint {

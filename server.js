@@ -17,6 +17,7 @@ const PUBLIC_DIR = path.join(ROOT, "public");
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data");
 const DB_PATH = path.join(DATA_DIR, "db.json");
 const SQL_DB_PATH = path.join(DATA_DIR, process.env.SQLITE_DB_FILE || "app.sqlite3");
+const TASK_ATTACHMENTS_DIR = path.join(DATA_DIR, "task-attachments");
 const USE_SQL_DB = process.env.USE_SQL_DB !== "false";
 const CACHE_TTL_MS = Number(process.env.VENDOTEK_CACHE_TTL_MS || 5 * 60 * 1000);
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || process.env.VENDOTEK_EMAIL || "dr.carter84@gmail.com").toLowerCase();
@@ -34,6 +35,8 @@ const SUPPORT_TASK_TOKEN_QUERY_NAME = process.env.SUPPORT_TASK_TOKEN_QUERY_NAME 
 const SUPPORT_TASK_AUTHOR_ID = process.env.SUPPORT_TASK_AUTHOR_ID || "";
 const SUPPORT_TASK_AUTHOR_TYPE = process.env.SUPPORT_TASK_AUTHOR_TYPE || "employee";
 const APP_TIME_ZONE = process.env.APP_TIME_ZONE || "Asia/Bishkek";
+const TASK_ATTACHMENT_MAX_BYTES = 75 * 1024 * 1024;
+const TASK_REQUEST_MAX_BYTES = Number(process.env.TASK_REQUEST_MAX_BYTES || 260 * 1024 * 1024);
 
 const BILLING_MODES = {
   rental: { label: "Аренда", price: 1200 },
@@ -334,6 +337,98 @@ function collectBody(req) {
     });
     req.on("error", reject);
   });
+}
+
+function collectRawBody(req, limitBytes = TASK_REQUEST_MAX_BYTES) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", chunk => {
+      size += chunk.length;
+      if (size > limitBytes) {
+        req.destroy();
+        reject(new Error("Request body is too large"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+function parseContentDisposition(value = "") {
+  const result = {};
+  for (const part of String(value).split(";")) {
+    const [rawKey, ...rawValue] = part.trim().split("=");
+    if (!rawValue.length) continue;
+    const key = rawKey.trim().toLowerCase();
+    const joined = rawValue.join("=").trim();
+    result[key] = joined.replace(/^"|"$/g, "");
+  }
+  return result;
+}
+
+function parseMultipartBuffer(buffer, contentType = "") {
+  const boundaryMatch = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
+  if (!boundaryMatch) throw new Error("Multipart boundary is missing");
+
+  const boundary = `--${boundaryMatch[1] || boundaryMatch[2]}`;
+  const body = buffer.toString("binary");
+  const parts = body.split(boundary).slice(1, -1);
+  const fields = {};
+  const files = [];
+
+  for (const rawPart of parts) {
+    const part = rawPart.replace(/^\r\n/, "").replace(/\r\n$/, "");
+    const separator = part.indexOf("\r\n\r\n");
+    if (separator === -1) continue;
+
+    const headerText = part.slice(0, separator);
+    const dataBinary = part.slice(separator + 4);
+    const headers = {};
+    for (const headerLine of headerText.split("\r\n")) {
+      const delimiter = headerLine.indexOf(":");
+      if (delimiter === -1) continue;
+      headers[headerLine.slice(0, delimiter).trim().toLowerCase()] = headerLine.slice(delimiter + 1).trim();
+    }
+
+    const disposition = parseContentDisposition(headers["content-disposition"]);
+    const name = disposition.name;
+    if (!name) continue;
+
+    const data = Buffer.from(dataBinary, "binary");
+    if (disposition.filename) {
+      files.push({
+        fieldName: name,
+        fileName: sanitizeFileName(disposition.filename),
+        mimeType: headers["content-type"] || "application/octet-stream",
+        buffer: data
+      });
+    } else {
+      fields[name] = data.toString("utf8");
+    }
+  }
+
+  return { fields, files };
+}
+
+function sanitizeFileName(fileName = "") {
+  const cleaned = String(fileName || "file")
+    .replace(/[\\/:*?"<>|]+/g, "_")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+  return cleaned || "file";
+}
+
+async function collectTaskBody(req) {
+  const contentType = req.headers["content-type"] || "";
+  if (!contentType.includes("multipart/form-data")) return collectBody(req);
+
+  const rawBody = await collectRawBody(req);
+  const { fields, files } = parseMultipartBuffer(rawBody, contentType);
+  return { ...fields, files };
 }
 
 function getPeriod(date = new Date()) {
@@ -2327,6 +2422,13 @@ function publicTask(task) {
     equipmentRef: task.equipmentRef,
     issueType: task.issueType,
     comment: task.comment,
+    attachments: (task.attachments || []).map(file => ({
+      id: file.id,
+      fileName: file.fileName,
+      mimeType: file.mimeType,
+      size: file.size,
+      sentAt: file.sentAt
+    })),
     status: task.status,
     externalId: task.externalId,
     externalUrl: task.externalUrl,
@@ -2367,6 +2469,7 @@ function createSupportTask(db, session, body) {
     error.statusCode = 403;
     throw error;
   }
+  const attachments = saveTaskAttachments(body.files || []);
   const client = clientId ? db.clients.find(item => item.id === clientId) : null;
   const task = {
     id: `task-${crypto.randomUUID()}`,
@@ -2378,6 +2481,7 @@ function createSupportTask(db, session, body) {
     equipmentRef,
     issueType: ["service", "ru"].includes(issueType) ? issueType : "",
     comment,
+    attachments,
     status: "pending",
     externalId: "",
     externalUrl: "",
@@ -2390,6 +2494,34 @@ function createSupportTask(db, session, body) {
   };
   db.tasks.push(task);
   return task;
+}
+
+function saveTaskAttachments(files = []) {
+  const preparedFiles = Array.isArray(files) ? files : [];
+  if (!preparedFiles.length) return [];
+
+  const attachmentDir = path.join(TASK_ATTACHMENTS_DIR, crypto.randomUUID());
+  fs.mkdirSync(attachmentDir, { recursive: true });
+
+  return preparedFiles.map((file, index) => {
+    if (!file?.buffer?.length) return null;
+    if (file.buffer.length > TASK_ATTACHMENT_MAX_BYTES) {
+      throw new Error(`Файл "${file.fileName || `file-${index + 1}`}" больше 75 МБ`);
+    }
+
+    const fileName = sanitizeFileName(file.fileName || `file-${index + 1}`);
+    const storedName = `${String(index + 1).padStart(2, "0")}-${crypto.randomUUID()}-${fileName}`;
+    const filePath = path.join(attachmentDir, storedName);
+    fs.writeFileSync(filePath, file.buffer);
+    return {
+      id: `att-${crypto.randomUUID()}`,
+      fileName,
+      mimeType: file.mimeType || "application/octet-stream",
+      size: file.buffer.length,
+      path: filePath,
+      sentAt: ""
+    };
+  }).filter(Boolean);
 }
 
 function numericList(value) {
@@ -2460,7 +2592,7 @@ function buildSupportHeaders(extraHeaders = {}) {
 
 function buildSupportTaskCommentPayload(task, payload) {
   const comment = {
-    content: `<p>${escapeHtml(task.comment || "").replace(/\n/g, "<br>")}</p>`,
+    content: `<p>${escapeHtml(task.comment || "Вложения к заявке").replace(/\n/g, "<br>")}</p>`,
     public: true
   };
   const authorId = extractSupportAuthorId(payload);
@@ -2469,6 +2601,40 @@ function buildSupportTaskCommentPayload(task, payload) {
     if (SUPPORT_TASK_AUTHOR_TYPE) comment.author_type = SUPPORT_TASK_AUTHOR_TYPE;
   }
   return { comment };
+}
+
+function appendMultipartField(chunks, boundary, name, value) {
+  chunks.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${String(value)}\r\n`, "utf8"));
+}
+
+function appendMultipartFile(chunks, boundary, name, file) {
+  const safeName = sanitizeFileName(file.fileName || "file");
+  chunks.push(Buffer.from(
+    `--${boundary}\r\n`
+    + `Content-Disposition: form-data; name="${name}"; filename="${safeName}"\r\n`
+    + `Content-Type: ${file.mimeType || "application/octet-stream"}\r\n\r\n`,
+    "utf8"
+  ));
+  chunks.push(fs.readFileSync(file.path));
+  chunks.push(Buffer.from("\r\n", "utf8"));
+}
+
+function buildSupportTaskCommentMultipart(task, createPayload, attachments) {
+  const boundary = `----terminal-billing-${crypto.randomUUID()}`;
+  const chunks = [];
+  const comment = buildSupportTaskCommentPayload(task, createPayload).comment;
+  appendMultipartField(chunks, boundary, "comment[content]", comment.content);
+  appendMultipartField(chunks, boundary, "comment[public]", String(comment.public));
+  if (comment.author_id) appendMultipartField(chunks, boundary, "comment[author_id]", comment.author_id);
+  if (comment.author_type) appendMultipartField(chunks, boundary, "comment[author_type]", comment.author_type);
+  attachments.forEach((file, index) => {
+    appendMultipartFile(chunks, boundary, `comment[attachments_attributes][${index}][file]`, file);
+  });
+  chunks.push(Buffer.from(`--${boundary}--\r\n`, "utf8"));
+  return {
+    body: Buffer.concat(chunks),
+    headers: buildSupportHeaders({ "Content-Type": `multipart/form-data; boundary=${boundary}` })
+  };
 }
 
 async function sendSupportTask(task) {
@@ -2499,13 +2665,21 @@ async function sendSupportTask(task) {
 
 async function sendSupportTaskComment(task, createPayload = {}) {
   const issueId = task.externalId || extractSupportTaskId(createPayload);
-  if (!task.comment || task.commentSentAt || !issueId) return null;
+  const pendingAttachments = (task.attachments || []).filter(file => !file.sentAt && file.path && fs.existsSync(file.path));
+  if ((!task.comment || task.commentSentAt) && !pendingAttachments.length) return null;
+  if (!issueId) return null;
 
   const url = buildSupportUrl(`${issueId}/comments`);
+  const request = pendingAttachments.length
+    ? buildSupportTaskCommentMultipart(task, createPayload, pendingAttachments)
+    : {
+        headers: buildSupportHeaders(),
+        body: JSON.stringify(buildSupportTaskCommentPayload(task, createPayload))
+      };
   const response = await fetch(url.toString(), {
     method: "POST",
-    headers: buildSupportHeaders(),
-    body: JSON.stringify(buildSupportTaskCommentPayload(task, createPayload))
+    headers: request.headers,
+    body: request.body
   });
   const text = await response.text();
   let payload = {};
@@ -2519,6 +2693,7 @@ async function sendSupportTaskComment(task, createPayload = {}) {
     throw new Error(`Okdesk comment ${response.status}: ${message}`);
   }
   task.commentSentAt = new Date().toISOString();
+  for (const file of pendingAttachments) file.sentAt = task.commentSentAt;
   return payload;
 }
 
@@ -2588,7 +2763,7 @@ async function handleApi(req, res, url) {
 
   if (req.method === "POST" && url.pathname === "/api/tasks") {
     try {
-      const body = await collectBody(req);
+      const body = await collectTaskBody(req);
       const task = createSupportTask(db, session, body);
       await trySendSupportTask(task);
       writeDb(db);

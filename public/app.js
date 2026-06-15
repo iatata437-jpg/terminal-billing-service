@@ -78,8 +78,9 @@ const transactionStatusClasses = {
 
 async function requestJson(url, options = {}) {
   const requestUrl = url.startsWith("/") ? `${API_PREFIX}${url}` : url;
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
   const response = await fetch(requestUrl, {
-    headers: { "Content-Type": "application/json" },
+    headers: isFormData ? {} : { "Content-Type": "application/json" },
     ...options
   });
   const contentType = response.headers.get("content-type") || "";
@@ -443,6 +444,7 @@ function renderTasks() {
           <span class="client-name">${escapeHtml(task.title)}</span>
           <span class="client-meta">${escapeHtml(task.description || "")}</span>
           ${task.comment ? `<span class="client-meta">Комментарий: ${escapeHtml(task.comment)}</span>` : ""}
+          ${(task.attachments || []).length ? `<span class="client-meta">Файлы: ${(task.attachments || []).map(file => escapeHtml(file.fileName)).join(", ")}</span>` : ""}
           ${task.externalId ? `<span class="client-meta">Support ID: ${escapeHtml(task.externalId)}</span>` : ""}
           ${task.lastError ? `<span class="client-meta task-error">${escapeHtml(task.lastError)}</span>` : ""}
         </td>
@@ -462,16 +464,27 @@ function renderTasks() {
 
 async function submitTask(event) {
   event.preventDefault();
-  const payload = {
-    title: document.querySelector("#taskTitle").value.trim(),
-    clientId: document.querySelector("#taskClient").value,
-    issueType: document.querySelector("#taskIssueType").value,
-    terminalRef: document.querySelector("#taskTerminal").value.trim(),
-    equipmentRef: document.querySelector("#taskEquipment").value.trim(),
-    description: document.querySelector("#taskDescription").value.trim(),
-    comment: document.querySelector("#taskComment").value.trim()
-  };
-  if (!payload.title || !payload.description) return;
+  const title = document.querySelector("#taskTitle").value.trim();
+  const description = document.querySelector("#taskDescription").value.trim();
+  if (!title || !description) return;
+
+  const files = Array.from(document.querySelector("#taskFiles")?.files || []);
+  const oversized = files.find(file => file.size > 75 * 1024 * 1024);
+  if (oversized) {
+    alert(`Файл "${oversized.name}" больше 75 МБ.`);
+    return;
+  }
+
+  const payload = new FormData();
+  payload.set("title", title);
+  payload.set("clientId", document.querySelector("#taskClient").value);
+  payload.set("issueType", document.querySelector("#taskIssueType").value);
+  payload.set("terminalRef", document.querySelector("#taskTerminal").value.trim());
+  payload.set("equipmentRef", document.querySelector("#taskEquipment").value.trim());
+  payload.set("description", description);
+  payload.set("comment", document.querySelector("#taskComment").value.trim());
+  files.forEach(file => payload.append("files", file, file.name));
+
   const button = event.target.querySelector("button[type='submit']");
   if (button) {
     button.disabled = true;
