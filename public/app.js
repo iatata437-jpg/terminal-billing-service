@@ -401,8 +401,8 @@ async function loadTasks() {
   const hint = document.querySelector("#taskIntegrationHint");
   if (hint) {
     hint.textContent = payload.integration?.configured
-      ? "Интеграция с support.termt.com настроена. Новые задачи будут отправляться автоматически."
-      : "Интеграция с support.termt.com пока не настроена: задача сохранится локально и будет ожидать отправки.";
+      ? "Интеграция с Okdesk настроена. Новые задачи будут отправляться автоматически."
+      : "Интеграция с Okdesk пока не настроена: задача сохранится локально и будет ожидать отправки.";
   }
   renderTaskClientOptions();
   renderTasks();

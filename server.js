@@ -26,7 +26,7 @@ const VENDOTEK_TRANSACTION_DEFAULT_PAGES = Number(process.env.VENDOTEK_TRANSACTI
 const VENDOTEK_TRANSACTION_RANGE_PAGES = Number(process.env.VENDOTEK_TRANSACTION_RANGE_PAGES || 1000);
 const VENDOTEK_TRANSACTION_QUICK_PAGES = Number(process.env.VENDOTEK_TRANSACTION_QUICK_PAGES || 1);
 const VENDOTEK_TRANSACTION_BACKGROUND_PAGES = Number(process.env.VENDOTEK_TRANSACTION_BACKGROUND_PAGES || 60);
-const SUPPORT_TASK_API_URL = process.env.SUPPORT_TASK_API_URL || "https://support.termt.com/api/v1/issues";
+const SUPPORT_TASK_API_URL = process.env.SUPPORT_TASK_API_URL || "https://termt.okdesk.ru/api/v1/issues";
 const SUPPORT_TASK_API_TOKEN = process.env.SUPPORT_TASK_API_TOKEN || "";
 const SUPPORT_TASK_AUTH_HEADER = process.env.SUPPORT_TASK_AUTH_HEADER || "Authorization";
 const SUPPORT_TASK_AUTH_PREFIX = process.env.SUPPORT_TASK_AUTH_PREFIX ?? "Bearer ";
@@ -2423,7 +2423,7 @@ function extractSupportTaskId(payload = {}) {
 
 async function sendSupportTask(task) {
   if (!isSupportTaskIntegrationConfigured()) {
-    const error = new Error("Не настроен API support.termt.com: укажите SUPPORT_TASK_API_URL и SUPPORT_TASK_API_TOKEN в .env");
+    const error = new Error("Не настроен API Okdesk: укажите SUPPORT_TASK_API_URL и SUPPORT_TASK_API_TOKEN в .env");
     error.pending = true;
     throw error;
   }
