@@ -418,6 +418,7 @@ function renderTasks() {
     task.clientName,
     task.terminalRef,
     task.equipmentRef,
+    task.comment,
     task.issueType,
     task.externalId,
     task.status
@@ -441,6 +442,7 @@ function renderTasks() {
         <td>
           <span class="client-name">${escapeHtml(task.title)}</span>
           <span class="client-meta">${escapeHtml(task.description || "")}</span>
+          ${task.comment ? `<span class="client-meta">Комментарий: ${escapeHtml(task.comment)}</span>` : ""}
           ${task.externalId ? `<span class="client-meta">Support ID: ${escapeHtml(task.externalId)}</span>` : ""}
           ${task.lastError ? `<span class="client-meta task-error">${escapeHtml(task.lastError)}</span>` : ""}
         </td>
@@ -466,8 +468,8 @@ async function submitTask(event) {
     issueType: document.querySelector("#taskIssueType").value,
     terminalRef: document.querySelector("#taskTerminal").value.trim(),
     equipmentRef: document.querySelector("#taskEquipment").value.trim(),
-    priority: document.querySelector("#taskPriority").value,
-    description: document.querySelector("#taskDescription").value.trim()
+    description: document.querySelector("#taskDescription").value.trim(),
+    comment: document.querySelector("#taskComment").value.trim()
   };
   if (!payload.title || !payload.description) return;
   const button = event.target.querySelector("button[type='submit']");

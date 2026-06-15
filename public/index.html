@@ -132,18 +132,14 @@
                 &#1054;&#1073;&#1086;&#1088;&#1091;&#1076;&#1086;&#1074;&#1072;&#1085;&#1080;&#1077;
                 <input id="taskEquipment" type="text" placeholder="ID &#1086;&#1073;&#1086;&#1088;&#1091;&#1076;&#1086;&#1074;&#1072;&#1085;&#1080;&#1103; Okdesk, &#1077;&#1089;&#1083;&#1080; &#1080;&#1079;&#1074;&#1077;&#1089;&#1090;&#1077;&#1085;" />
               </label>
-              <label>
-                &#1055;&#1088;&#1080;&#1086;&#1088;&#1080;&#1090;&#1077;&#1090;
-                <select id="taskPriority">
-                  <option value="normal">&#1054;&#1073;&#1099;&#1095;&#1085;&#1099;&#1081;</option>
-                  <option value="high">&#1042;&#1099;&#1089;&#1086;&#1082;&#1080;&#1081;</option>
-                  <option value="urgent">&#1057;&#1088;&#1086;&#1095;&#1085;&#1099;&#1081;</option>
-                </select>
-              </label>
             </div>
             <label>
               Описание
               <textarea id="taskDescription" rows="6" placeholder="Опишите проблему, адрес, контакт и что нужно сделать" required></textarea>
+            </label>
+            <label>
+              Комментарий
+              <textarea id="taskComment" rows="4" placeholder="Комментарий для Okdesk, если нужно добавить его в обсуждение заявки"></textarea>
             </label>
             <p class="task-hint" id="taskIntegrationHint"></p>
             <button type="submit">Отправить задачу</button>

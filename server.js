@@ -31,6 +31,8 @@ const SUPPORT_TASK_API_TOKEN = process.env.SUPPORT_TASK_API_TOKEN || "";
 const SUPPORT_TASK_AUTH_HEADER = process.env.SUPPORT_TASK_AUTH_HEADER || "Authorization";
 const SUPPORT_TASK_AUTH_PREFIX = process.env.SUPPORT_TASK_AUTH_PREFIX ?? "Bearer ";
 const SUPPORT_TASK_TOKEN_QUERY_NAME = process.env.SUPPORT_TASK_TOKEN_QUERY_NAME || "api_token";
+const SUPPORT_TASK_AUTHOR_ID = process.env.SUPPORT_TASK_AUTHOR_ID || "";
+const SUPPORT_TASK_AUTHOR_TYPE = process.env.SUPPORT_TASK_AUTHOR_TYPE || "employee";
 const APP_TIME_ZONE = process.env.APP_TIME_ZONE || "Asia/Bishkek";
 
 const BILLING_MODES = {
@@ -2324,11 +2326,12 @@ function publicTask(task) {
     terminalRef: task.terminalRef,
     equipmentRef: task.equipmentRef,
     issueType: task.issueType,
-    priority: task.priority,
+    comment: task.comment,
     status: task.status,
     externalId: task.externalId,
     externalUrl: task.externalUrl,
     lastError: task.lastError,
+    commentSentAt: task.commentSentAt,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     createdBy: task.createdBy,
@@ -2353,7 +2356,7 @@ function createSupportTask(db, session, body) {
   const terminalRef = String(body.terminalRef || "").trim();
   const equipmentRef = String(body.equipmentRef || "").trim();
   const issueType = String(body.issueType || "").trim();
-  const priority = String(body.priority || "normal").trim();
+  const comment = String(body.comment || "").trim();
   if (!title || !description) {
     const error = new Error("Укажите тему и описание задачи");
     error.statusCode = 400;
@@ -2374,11 +2377,12 @@ function createSupportTask(db, session, body) {
     terminalRef,
     equipmentRef,
     issueType: ["service", "ru"].includes(issueType) ? issueType : "",
-    priority: ["normal", "high", "urgent"].includes(priority) ? priority : "normal",
+    comment,
     status: "pending",
     externalId: "",
     externalUrl: "",
     lastError: "",
+    commentSentAt: "",
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     createdBy: session.email,
@@ -2386,14 +2390,6 @@ function createSupportTask(db, session, body) {
   };
   db.tasks.push(task);
   return task;
-}
-
-function supportPriorityCode(priority) {
-  return {
-    normal: "low",
-    high: "high",
-    urgent: "high"
-  }[priority] || "low";
 }
 
 function numericList(value) {
@@ -2404,26 +2400,13 @@ function numericList(value) {
 }
 
 function buildSupportTaskDescription(task) {
-  const details = [
-    task.clientName ? ["\u041a\u043b\u0438\u0435\u043d\u0442", task.clientName] : null,
-    task.clientId ? ["TMS/ID \u043a\u043b\u0438\u0435\u043d\u0442\u0430", task.clientId] : null,
-    task.terminalRef ? ["\u0422\u0435\u0440\u043c\u0438\u043d\u0430\u043b", task.terminalRef] : null,
-    task.equipmentRef ? ["\u041e\u0431\u043e\u0440\u0443\u0434\u043e\u0432\u0430\u043d\u0438\u0435", task.equipmentRef] : null,
-    ["\u041f\u0440\u0438\u043e\u0440\u0438\u0442\u0435\u0442", task.priority],
-    ["\u0421\u043e\u0437\u0434\u0430\u043b", task.createdBy]
-  ].filter(Boolean);
-  return [
-    `<p>${escapeHtml(task.description || "").replace(/\n/g, "<br>")}</p>`,
-    "<hr>",
-    ...details.map(([label, value]) => `<p><strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}</p>`)
-  ].join("");
+  return `<p>${escapeHtml(task.description || "").replace(/\n/g, "<br>")}</p>`;
 }
 
 function buildSupportTaskPayload(task) {
   const issue = {
     title: task.title,
-    description: buildSupportTaskDescription(task),
-    priority: supportPriorityCode(task.priority)
+    description: buildSupportTaskDescription(task)
   };
   if (task.issueType) issue.type = task.issueType;
   const equipmentIds = numericList(task.equipmentRef);
@@ -2443,25 +2426,61 @@ function extractSupportTaskId(payload = {}) {
     || "";
 }
 
+function extractSupportAuthorId(payload = {}) {
+  return SUPPORT_TASK_AUTHOR_ID
+    || payload?.created_by?.id
+    || payload?.createdBy?.id
+    || payload?.issue?.created_by?.id
+    || payload?.issue?.createdBy?.id
+    || payload?.data?.created_by?.id
+    || payload?.data?.createdBy?.id
+    || "";
+}
+
+function buildSupportUrl(pathname = "") {
+  const baseUrl = SUPPORT_TASK_API_URL.replace(/\/+$/, "");
+  const url = new URL(pathname ? `${baseUrl}/${pathname.replace(/^\/+/, "")}` : baseUrl);
+  if (SUPPORT_TASK_TOKEN_QUERY_NAME) {
+    url.searchParams.set(SUPPORT_TASK_TOKEN_QUERY_NAME, SUPPORT_TASK_API_TOKEN);
+  }
+  return url;
+}
+
+function buildSupportHeaders(extraHeaders = {}) {
+  const headers = {
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    ...extraHeaders
+  };
+  if (!SUPPORT_TASK_TOKEN_QUERY_NAME) {
+    headers[SUPPORT_TASK_AUTH_HEADER] = `${SUPPORT_TASK_AUTH_PREFIX}${SUPPORT_TASK_API_TOKEN}`;
+  }
+  return headers;
+}
+
+function buildSupportTaskCommentPayload(task, payload) {
+  const comment = {
+    content: `<p>${escapeHtml(task.comment || "").replace(/\n/g, "<br>")}</p>`,
+    public: true
+  };
+  const authorId = extractSupportAuthorId(payload);
+  if (authorId) {
+    comment.author_id = Number(authorId);
+    if (SUPPORT_TASK_AUTHOR_TYPE) comment.author_type = SUPPORT_TASK_AUTHOR_TYPE;
+  }
+  return { comment };
+}
+
 async function sendSupportTask(task) {
   if (!isSupportTaskIntegrationConfigured()) {
     const error = new Error("Не настроен API Okdesk: укажите SUPPORT_TASK_API_URL и SUPPORT_TASK_API_TOKEN в .env");
     error.pending = true;
     throw error;
   }
-  const url = new URL(SUPPORT_TASK_API_URL);
-  const headers = {
-    "Content-Type": "application/json",
-    Accept: "application/json"
-  };
-  if (SUPPORT_TASK_TOKEN_QUERY_NAME) {
-    url.searchParams.set(SUPPORT_TASK_TOKEN_QUERY_NAME, SUPPORT_TASK_API_TOKEN);
-  } else {
-    headers[SUPPORT_TASK_AUTH_HEADER] = `${SUPPORT_TASK_AUTH_PREFIX}${SUPPORT_TASK_API_TOKEN}`;
-  }
+  const url = buildSupportUrl();
   const response = await fetch(url.toString(), {
     method: "POST",
-    headers,
+    headers: buildSupportHeaders(),
     body: JSON.stringify(buildSupportTaskPayload(task))
   });
   const text = await response.text();
@@ -2478,12 +2497,38 @@ async function sendSupportTask(task) {
   return payload;
 }
 
+async function sendSupportTaskComment(task, createPayload = {}) {
+  const issueId = task.externalId || extractSupportTaskId(createPayload);
+  if (!task.comment || task.commentSentAt || !issueId) return null;
+
+  const url = buildSupportUrl(`${issueId}/comments`);
+  const response = await fetch(url.toString(), {
+    method: "POST",
+    headers: buildSupportHeaders(),
+    body: JSON.stringify(buildSupportTaskCommentPayload(task, createPayload))
+  });
+  const text = await response.text();
+  let payload = {};
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    payload = { raw: text };
+  }
+  if (!response.ok) {
+    const message = payload.message || payload.error || text || response.statusText;
+    throw new Error(`Okdesk comment ${response.status}: ${message}`);
+  }
+  task.commentSentAt = new Date().toISOString();
+  return payload;
+}
+
 async function trySendSupportTask(task) {
   try {
-    const payload = await sendSupportTask(task);
+    const payload = task.externalId ? {} : await sendSupportTask(task);
     task.status = "sent";
     task.externalId = String(extractSupportTaskId(payload) || task.externalId || "");
     task.externalUrl = payload.url || payload.html_url || payload?.issue?.url || task.externalUrl || "";
+    await sendSupportTaskComment(task, payload);
     task.lastError = "";
     task.sentAt = new Date().toISOString();
   } catch (error) {
