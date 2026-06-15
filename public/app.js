@@ -417,6 +417,8 @@ function renderTasks() {
     task.description,
     task.clientName,
     task.terminalRef,
+    task.equipmentRef,
+    task.issueType,
     task.externalId,
     task.status
   ].some(value => String(value || "").toLowerCase().includes(query)));
@@ -443,7 +445,10 @@ function renderTasks() {
           ${task.lastError ? `<span class="client-meta task-error">${escapeHtml(task.lastError)}</span>` : ""}
         </td>
         <td>${escapeHtml(task.clientName || "-")}</td>
-        <td>${escapeHtml(task.terminalRef || "-")}</td>
+        <td>
+          <span>${escapeHtml(task.terminalRef || "-")}</span>
+          ${task.equipmentRef ? `<span class="client-meta">Оборудование: ${escapeHtml(task.equipmentRef)}</span>` : ""}
+        </td>
         <td><span class="badge ${statusClass}">${statusText}</span></td>
         <td>
           ${task.status !== "sent" ? `<button type="button" class="ghost" data-resend-task="${escapeAttr(task.id)}">Отправить</button>` : ""}
@@ -458,7 +463,9 @@ async function submitTask(event) {
   const payload = {
     title: document.querySelector("#taskTitle").value.trim(),
     clientId: document.querySelector("#taskClient").value,
+    issueType: document.querySelector("#taskIssueType").value,
     terminalRef: document.querySelector("#taskTerminal").value.trim(),
+    equipmentRef: document.querySelector("#taskEquipment").value.trim(),
     priority: document.querySelector("#taskPriority").value,
     description: document.querySelector("#taskDescription").value.trim()
   };

@@ -2322,6 +2322,8 @@ function publicTask(task) {
     clientId: task.clientId,
     clientName: task.clientName,
     terminalRef: task.terminalRef,
+    equipmentRef: task.equipmentRef,
+    issueType: task.issueType,
     priority: task.priority,
     status: task.status,
     externalId: task.externalId,
@@ -2349,6 +2351,8 @@ function createSupportTask(db, session, body) {
   const description = String(body.description || "").trim();
   const clientId = String(body.clientId || "").trim();
   const terminalRef = String(body.terminalRef || "").trim();
+  const equipmentRef = String(body.equipmentRef || "").trim();
+  const issueType = String(body.issueType || "").trim();
   const priority = String(body.priority || "normal").trim();
   if (!title || !description) {
     const error = new Error("Укажите тему и описание задачи");
@@ -2368,6 +2372,8 @@ function createSupportTask(db, session, body) {
     clientId,
     clientName: client?.name || "",
     terminalRef,
+    equipmentRef,
+    issueType: ["service", "ru"].includes(issueType) ? issueType : "",
     priority: ["normal", "high", "urgent"].includes(priority) ? priority : "normal",
     status: "pending",
     externalId: "",
@@ -2382,34 +2388,50 @@ function createSupportTask(db, session, body) {
   return task;
 }
 
-function buildSupportTaskPayload(task) {
-  const text = [
-    task.description,
-    "",
-    task.clientName ? `Клиент: ${task.clientName}` : "",
-    task.clientId ? `TMS/ID клиента: ${task.clientId}` : "",
-    task.terminalRef ? `Терминал: ${task.terminalRef}` : "",
-    `Приоритет: ${task.priority}`,
-    `Создал: ${task.createdBy}`
-  ].filter(Boolean).join("\n");
-
+function supportPriorityCode(priority) {
   return {
+    normal: "low",
+    high: "high",
+    urgent: "high"
+  }[priority] || "low";
+}
+
+function numericList(value) {
+  return String(value || "")
+    .split(/[,\s]+/)
+    .map(item => item.trim())
+    .filter(item => /^\d{1,9}$/.test(item));
+}
+
+function buildSupportTaskDescription(task) {
+  const details = [
+    task.clientName ? ["\u041a\u043b\u0438\u0435\u043d\u0442", task.clientName] : null,
+    task.clientId ? ["TMS/ID \u043a\u043b\u0438\u0435\u043d\u0442\u0430", task.clientId] : null,
+    task.terminalRef ? ["\u0422\u0435\u0440\u043c\u0438\u043d\u0430\u043b", task.terminalRef] : null,
+    task.equipmentRef ? ["\u041e\u0431\u043e\u0440\u0443\u0434\u043e\u0432\u0430\u043d\u0438\u0435", task.equipmentRef] : null,
+    ["\u041f\u0440\u0438\u043e\u0440\u0438\u0442\u0435\u0442", task.priority],
+    ["\u0421\u043e\u0437\u0434\u0430\u043b", task.createdBy]
+  ].filter(Boolean);
+  return [
+    `<p>${escapeHtml(task.description || "").replace(/\n/g, "<br>")}</p>`,
+    "<hr>",
+    ...details.map(([label, value]) => `<p><strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}</p>`)
+  ].join("");
+}
+
+function buildSupportTaskPayload(task) {
+  const issue = {
     title: task.title,
-    subject: task.title,
-    description: text,
-    priority: task.priority,
-    source: "terminal-billing-service",
-    custom_fields: {
-      client_id: task.clientId,
-      client_name: task.clientName,
-      terminal: task.terminalRef
-    },
-    issue: {
-      title: task.title,
-      subject: task.title,
-      description: text
-    }
+    description: buildSupportTaskDescription(task),
+    priority: supportPriorityCode(task.priority)
   };
+  if (task.issueType) issue.type = task.issueType;
+  const equipmentIds = numericList(task.equipmentRef);
+  if (equipmentIds.length) issue.equipment_ids = equipmentIds;
+  if (process.env.SUPPORT_TASK_COMPANY_ID) issue.company_id = process.env.SUPPORT_TASK_COMPANY_ID;
+  if (process.env.SUPPORT_TASK_CONTACT_ID) issue.contact_id = process.env.SUPPORT_TASK_CONTACT_ID;
+  if (process.env.SUPPORT_TASK_AGREEMENT_ID) issue.agreement_id = process.env.SUPPORT_TASK_AGREEMENT_ID;
+  return { issue };
 }
 
 function extractSupportTaskId(payload = {}) {
