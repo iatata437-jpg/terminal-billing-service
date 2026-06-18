@@ -3196,6 +3196,7 @@ function serveStatic(req, res, url) {
 
   const requestedPath = url.pathname === "/" ? "/index.html" : url.pathname;
   const filePath = path.normalize(path.join(PUBLIC_DIR, requestedPath));
+  const indexPath = path.join(PUBLIC_DIR, "index.html");
 
   if (!filePath.startsWith(PUBLIC_DIR)) {
     res.writeHead(403);
@@ -3204,6 +3205,20 @@ function serveStatic(req, res, url) {
 
   fs.readFile(filePath, (error, content) => {
     if (error) {
+      if (req.method === "GET" && !path.extname(filePath)) {
+        fs.readFile(indexPath, (indexError, indexContent) => {
+          if (indexError) {
+            res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+            return res.end("Файл не найден");
+          }
+          res.writeHead(200, {
+            "Content-Type": mimeTypes[".html"] || "text/html; charset=utf-8",
+            "Cache-Control": "no-store"
+          });
+          return res.end(indexContent);
+        });
+        return;
+      }
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
       return res.end("Файл не найден");
     }

@@ -21,6 +21,14 @@ let dashboardFiltersInitialized = false;
 const TERMINAL_STATUS_REFRESH_MS = 20000;
 const CLIENT_TERMINAL_VISIBLE_DAYS = 14;
 const API_PREFIX = window.location.pathname.startsWith("/terminal/") ? "/terminal" : "";
+const appRoutes = {
+  dashboardView: "/dashboard",
+  clientsView: "/clients",
+  tasksView: "/tasks",
+  stoppedClientsView: "/stopped-clients",
+  terminalsView: "/terminals"
+};
+const routeViews = Object.fromEntries(Object.entries(appRoutes).map(([viewId, route]) => [route, viewId]));
 
 const statusLabels = {
   online: "\u0412 \u0441\u0435\u0442\u0438",
@@ -184,7 +192,65 @@ async function loadData(force = false, fast = false) {
   );
   renderDashboardViews();
   renderTerminals();
-  showClientStartView();
+  if (!applyCurrentRoute()) {
+    if (currentUser?.role === "admin") {
+      showView("dashboardView", { replaceRoute: true });
+    } else {
+      showClientStartView();
+    }
+  }
+}
+
+function normalizeAppPath(pathname = window.location.pathname) {
+  const path = API_PREFIX && pathname.startsWith(API_PREFIX)
+    ? pathname.slice(API_PREFIX.length) || "/"
+    : pathname;
+  return path.replace(/\/+$/, "") || "/";
+}
+
+function parseRoute(pathname = window.location.pathname) {
+  const path = normalizeAppPath(pathname);
+  const clientMatch = path.match(/^\/clients\/([^/]+)$/);
+  if (clientMatch) {
+    return { viewId: "clientDetailView", clientId: decodeURIComponent(clientMatch[1]) };
+  }
+  return { viewId: routeViews[path] || null, clientId: null };
+}
+
+function buildRoute(viewId, options = {}) {
+  if (viewId === "clientDetailView" && options.clientId) {
+    return `/clients/${encodeURIComponent(options.clientId)}`;
+  }
+  return appRoutes[viewId] || "/clients";
+}
+
+function setRoute(viewId, options = {}) {
+  const route = `${API_PREFIX}${buildRoute(viewId, options)}`;
+  const current = `${window.location.pathname}${window.location.search}`;
+  if (current === route) return;
+  const method = options.replace ? "replaceState" : "pushState";
+  window.history[method]({ viewId, clientId: options.clientId || null }, "", route);
+}
+
+function applyCurrentRoute() {
+  if (!dashboard) return false;
+  const route = parseRoute();
+  if (!route.viewId) return false;
+  if (route.viewId === "dashboardView" && currentUser?.role !== "admin") {
+    showView("clientsView", { replaceRoute: true });
+    return true;
+  }
+  if (route.viewId === "stoppedClientsView" && currentUser?.role !== "admin") {
+    showView("clientsView", { replaceRoute: true });
+    return true;
+  }
+  if (route.viewId === "clientDetailView") {
+    if (!route.clientId) return false;
+    openClientDetail(route.clientId, { updateRoute: false });
+    return true;
+  }
+  showView(route.viewId, { updateRoute: false });
+  return true;
 }
 
 function renderClientTables() {
@@ -1101,7 +1167,7 @@ function renderStoppedClients() {
   renderClientTable("#stoppedClientsTable", "#stoppedClientSearch", true, "Снятых клиентов нет");
 }
 
-function showView(viewId) {
+function showView(viewId, options = {}) {
   document.querySelectorAll(".view").forEach(item => item.classList.remove("active"));
   document.querySelector(`#${viewId}`).classList.add("active");
   const titles = {
@@ -1113,10 +1179,16 @@ function showView(viewId) {
     clientDetailView: "Карточка клиента"
   };
   document.querySelector("#pageTitle").textContent = titles[viewId] || "Клиентская база";
-  const navView = viewId.replace(/View$/, "");
+  const navView = viewId === "clientDetailView" ? "clients" : viewId.replace(/View$/, "");
   document.querySelectorAll(".nav-button").forEach(button => {
     button.classList.toggle("active", button.dataset.view === navView);
   });
+  if (options.updateRoute !== false) {
+    setRoute(viewId, {
+      clientId: options.clientId,
+      replace: options.replaceRoute
+    });
+  }
   if (viewId === "tasksView") {
     loadTasks().catch(error => {
       const table = document.querySelector("#tasksTable");
@@ -1227,7 +1299,7 @@ function renderClientProfile(client) {
   `;
 }
 
-async function openClientDetail(clientId) {
+async function openClientDetail(clientId, options = {}) {
   const client = dashboard.clients.find(item => item.id === clientId);
   if (!client) return;
 
@@ -1238,7 +1310,11 @@ async function openClientDetail(clientId) {
   renderClientDetailHeader(client);
   document.querySelector("#clientTerminalList").innerHTML = '<div class="loader">\u0417\u0430\u0433\u0440\u0443\u0436\u0430\u0435\u043c \u0442\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u044b \u0438\u0437 Vendotek...</div>';
   renderClientProfile(client);
-  showView("clientDetailView");
+  showView("clientDetailView", {
+    clientId,
+    updateRoute: options.updateRoute !== false,
+    replaceRoute: options.replaceRoute
+  });
 
   try {
     const payload = await requestJson(`/api/clients/${encodeURIComponent(clientId)}/terminals`);
@@ -2419,8 +2495,6 @@ document.querySelector("#loginForm").addEventListener("submit", login);
 document.querySelector("#logoutButton").addEventListener("click", logout);
 document.querySelectorAll(".nav-button").forEach(button => {
   button.addEventListener("click", () => {
-    document.querySelectorAll(".nav-button").forEach(item => item.classList.remove("active"));
-    button.classList.add("active");
     showView(`${button.dataset.view}View`);
   });
 });
@@ -2658,6 +2732,10 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     closeOtherCustomSelects();
   }
+});
+
+window.addEventListener("popstate", () => {
+  applyCurrentRoute();
 });
 
 document.addEventListener("pointerover", event => {
