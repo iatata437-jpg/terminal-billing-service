@@ -29,33 +29,7 @@ jobs:
           node --check vendotekClient.js
           node --check bepayClient.js
 
-      - name: Build release archive
-        run: |
-          rm -f /tmp/terminal-billing-release.tar.gz release.tar.gz
-          tar \
-            --exclude='.git' \
-            --exclude='.github' \
-            --exclude='node_modules' \
-            --exclude='.env' \
-            --exclude='data/*.json' \
-            --exclude='*.log' \
-            --exclude='release.tar.gz' \
-            --exclude='screenshot.png' \
-            -czf /tmp/terminal-billing-release.tar.gz .
-          mv /tmp/terminal-billing-release.tar.gz release.tar.gz
-
-      - name: Upload release to server
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          password: ${{ secrets.SERVER_PASSWORD }}
-          port: ${{ secrets.SERVER_PORT }}
-          source: release.tar.gz
-          target: /home/${{ secrets.SERVER_USER }}/terminal-billing-service/upload
-          overwrite: true
-
-      - name: Activate release
+      - name: Deploy via server Git pull
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.SERVER_HOST }}
@@ -64,41 +38,4 @@ jobs:
           port: ${{ secrets.SERVER_PORT }}
           script: |
             set -e
-            APP_DIR="/home/${{ secrets.SERVER_USER }}/terminal-billing-service"
-            RELEASE_DIR="$APP_DIR/releases/${{ github.sha }}"
-
-            mkdir -p "$APP_DIR/releases" "$APP_DIR/shared/data" "$APP_DIR/upload"
-            rm -rf "$RELEASE_DIR"
-            mkdir -p "$RELEASE_DIR"
-            tar -xzf "$APP_DIR/upload/release.tar.gz" -C "$RELEASE_DIR"
-
-            if [ -n "${{ secrets.APP_ENV_BASE64 }}" ]; then
-              echo "${{ secrets.APP_ENV_BASE64 }}" | base64 -d > "$APP_DIR/shared/.env"
-              chmod 600 "$APP_DIR/shared/.env"
-            fi
-
-            if [ ! -f "$APP_DIR/shared/.env" ]; then
-              echo "Missing $APP_DIR/shared/.env. Add APP_ENV_BASE64 GitHub secret or create .env on server."
-              exit 1
-            fi
-
-            rm -rf "$RELEASE_DIR/data"
-            ln -sfn "$APP_DIR/shared/data" "$RELEASE_DIR/data"
-            ln -sfn "$APP_DIR/shared/.env" "$RELEASE_DIR/.env"
-
-            cd "$RELEASE_DIR"
-            npm ci --omit=dev
-
-            ln -sfn "$RELEASE_DIR" "$APP_DIR/current"
-            cd "$APP_DIR/current"
-
-            if command -v pm2 >/dev/null 2>&1; then
-              pm2 delete terminal-billing-service || true
-              pm2 start ecosystem.config.cjs --update-env
-              pm2 save || true
-            else
-              pkill -f "terminal-billing-service/current/server.js" || true
-              nohup node server.js > "$APP_DIR/server.out.log" 2> "$APP_DIR/server.err.log" &
-            fi
-
-            find "$APP_DIR/releases" -mindepth 1 -maxdepth 1 -type d | sort | head -n -5 | xargs -r rm -rf
+            /home/${{ secrets.SERVER_USER }}/terminal-billing-service/deploy-from-github.sh
