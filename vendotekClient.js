@@ -63,7 +63,14 @@ class VendotekClient {
       throw new Error("Не указан VENDOTEK_API_KEY или логин/пароль Vendotek");
     }
 
-    await this.login();
+    try {
+      await this.login();
+    } catch (error) {
+      if (String(error.message || "").includes("Vendotek 403")) {
+        throw new Error("Vendotek заблокировал вход по логину/паролю с сервера. Укажите постоянный VENDOTEK_API_KEY в .env");
+      }
+      throw error;
+    }
     const self = await this.tryRequest(() => this.sessionGetJson("/api/self"))
       || await this.tryRequest(() => this.sessionGetJson("/api/user/self"));
 
