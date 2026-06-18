@@ -364,9 +364,28 @@ function parseContentDisposition(value = "") {
     if (!rawValue.length) continue;
     const key = rawKey.trim().toLowerCase();
     const joined = rawValue.join("=").trim();
-    result[key] = joined.replace(/^"|"$/g, "");
+    const decoded = decodeHeaderParameter(joined.replace(/^"|"$/g, ""), key);
+    result[key.replace(/\*$/, "")] = decoded;
   }
   return result;
+}
+
+function decodeHeaderParameter(value = "", key = "") {
+  if (key.endsWith("*")) {
+    const match = String(value).match(/^(?:utf-8'')?(.+)$/i);
+    if (match) {
+      try {
+        return decodeURIComponent(match[1]);
+      } catch {
+        return match[1];
+      }
+    }
+  }
+  try {
+    return Buffer.from(String(value), "binary").toString("utf8");
+  } catch {
+    return String(value);
+  }
 }
 
 function parseMultipartBuffer(buffer, contentType = "") {
