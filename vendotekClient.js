@@ -169,7 +169,8 @@ class VendotekClient {
       : this.sessionHeaders();
 
     return this.requestJson(path, {
-      headers
+      headers,
+      browserHeaders: false
     });
   }
 
@@ -180,6 +181,7 @@ class VendotekClient {
 
     return this.requestJson(path, {
       method: "POST",
+      browserHeaders: false,
       headers: {
         ...headers,
         "Content-Type": "application/json"
@@ -214,14 +216,17 @@ class VendotekClient {
     let response;
 
     try {
+      const browserHeaders = options.browserHeaders === false ? {} : {
+        Origin: this.host,
+        Referer: `${this.host}/`
+      };
       response = await requestText(`${this.host}${path}`, {
         redirect: "manual",
         ...options,
         signal: options.signal || controller.signal,
         headers: {
           Accept: "application/json",
-          Origin: this.host,
-          Referer: `${this.host}/`,
+          ...browserHeaders,
           "User-Agent": "Mozilla/5.0",
           "X-Requested-With": "XMLHttpRequest",
           ...(options.headers || {})
