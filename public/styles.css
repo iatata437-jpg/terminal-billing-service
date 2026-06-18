@@ -1036,6 +1036,19 @@ h1 {
   white-space: nowrap;
 }
 
+.terminal-error-item {
+  display: inline-grid;
+  gap: 2px;
+  max-width: 320px;
+}
+
+.terminal-error-item small {
+  color: #7c2d12;
+  font-size: 11px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
 .muted-text {
   color: var(--muted);
 }

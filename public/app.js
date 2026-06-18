@@ -971,20 +971,30 @@ function openStatusList(statusKey) {
 
 function renderTerminalErrors(row) {
   const terminalErrors = row.terminalErrors || [];
-  if (!terminalErrors.length) return `<span class="muted-text">—</span>`;
+  if (!terminalErrors.length) return `<span class="muted-text">\u2014</span>`;
   return terminalErrors.map(item => {
-    const errors = item.errors?.length ? item.errors : [{ code: "Ошибка", status: "error", text: "Ошибка" }];
+    const errors = item.errors?.length ? item.errors : [{ code: "\u041e\u0448\u0438\u0431\u043a\u0430", status: "error", text: "\u041e\u0448\u0438\u0431\u043a\u0430" }];
     return `
       <span class="terminal-error-chip">
-        <strong>${escapeHtml(item.serialNumber || "не указан")}</strong>
+        <strong>${escapeHtml(item.serialNumber || "\u043d\u0435 \u0443\u043a\u0430\u0437\u0430\u043d")}</strong>
         ${errors.map(error => `
-          <em title="${escapeAttr(error.text || error.code)}">
-            ${escapeHtml(error.code || "Ошибка")}${error.status ? `: ${escapeHtml(error.status)}` : ""}
-          </em>
+          <span class="terminal-error-item">
+            <em title="${escapeAttr(error.text || error.code)}">
+              ${escapeHtml(error.code || "\u041e\u0448\u0438\u0431\u043a\u0430")}${error.status ? `: ${escapeHtml(error.status)}` : ""}
+            </em>
+            ${renderErrorText(error)}
+          </span>
         `).join("")}
       </span>
     `;
   }).join("");
+}
+
+function renderErrorText(error) {
+  const label = `${error.code || ""}${error.status ? `: ${error.status}` : ""}`.trim();
+  const text = String(error.text || "").trim();
+  if (!text || text === label || text === error.code) return "";
+  return `<small>${escapeHtml(text)}</small>`;
 }
 
 function exportDashboardAnalytics() {

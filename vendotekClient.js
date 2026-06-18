@@ -368,16 +368,12 @@ function getErrorDetails(unit) {
     const isBadAcq = isAcqModule(module) && Boolean(status && !["ok", "disabled"].includes(status));
     if (!isBadStatus && !isBadAcq) continue;
     const code = normalizeErrorCode(module);
-    const text = [
-      module.text,
-      module.full_name && module.full_name !== module.name ? module.full_name : "",
-      status
-    ].filter(Boolean).join(" · ");
     details.push({
       code,
       status: status || "error",
-      text: text || code,
-      module: module.name || module.id || code
+      text: getModuleErrorText(module, status, code),
+      module: module.name || module.id || code,
+      changedAt: normalizeModuleChangedAt(module.status_changed_at)
     });
   }
   return uniqueErrorDetails(details);
@@ -393,9 +389,41 @@ function isRealTerminalError(module) {
 function normalizeErrorCode(module) {
   if (isAcqModule(module)) return "ACQ";
   return String(module.name || module.id || "MODULE")
+    .replace(/^eftvending_/i, "")
     .replace(/^vending_/i, "")
     .trim()
     .toUpperCase() || "MODULE";
+}
+
+function getModuleErrorText(module, status, code) {
+  const detailText = getModuleDetailsText(module);
+  const changedAt = normalizeModuleChangedAt(module.status_changed_at);
+  return [
+    module.text,
+    module.full_name && module.full_name !== module.name ? module.full_name : "",
+    detailText,
+    changedAt ? `changed: ${changedAt}` : "",
+    status || code
+  ].filter(Boolean).join(" | ") || code;
+}
+
+function getModuleDetailsText(module) {
+  const details = Array.isArray(module.details) ? module.details : [];
+  return details
+    .map(detail => {
+      const name = String(detail?.name || "").trim();
+      const value = String(detail?.value || "").trim();
+      if (!name && !value) return "";
+      return name && value ? `${name}: ${value}` : (name || value);
+    })
+    .filter(Boolean)
+    .join("; ");
+}
+
+function normalizeModuleChangedAt(value) {
+  const timestamp = Number(value || 0);
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return "";
+  return new Date(timestamp * 1000).toISOString();
 }
 
 function isTaskModule(module) {
