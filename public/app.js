@@ -559,7 +559,7 @@ async function submitTask(event) {
   try {
     const response = await requestJson("/api/tasks", {
       method: "POST",
-      body: JSON.stringify(payload)
+      body: payload
     });
     tasks = response.tasks || [response.task, ...tasks].filter(Boolean);
     event.target.reset();
