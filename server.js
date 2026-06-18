@@ -2590,6 +2590,14 @@ function buildSupportHeaders(extraHeaders = {}) {
   return headers;
 }
 
+function buildSupportMultipartHeaders() {
+  const headers = { Accept: "application/json" };
+  if (!SUPPORT_TASK_TOKEN_QUERY_NAME) {
+    headers[SUPPORT_TASK_AUTH_HEADER] = `${SUPPORT_TASK_AUTH_PREFIX}${SUPPORT_TASK_API_TOKEN}`;
+  }
+  return headers;
+}
+
 function buildSupportTaskCommentPayload(task, payload) {
   const comment = {
     content: `<p>${escapeHtml(task.comment || "Вложения к заявке").replace(/\n/g, "<br>")}</p>`,
@@ -2637,6 +2645,24 @@ function buildSupportTaskCommentMultipart(task, createPayload, attachments) {
   };
 }
 
+function buildSupportTaskCommentFormData(task, createPayload, attachments) {
+  const form = new FormData();
+  const comment = buildSupportTaskCommentPayload(task, createPayload).comment;
+  form.set("comment[content]", comment.content);
+  form.set("comment[public]", String(comment.public));
+  if (comment.author_id) form.set("comment[author_id]", String(comment.author_id));
+  if (comment.author_type) form.set("comment[author_type]", comment.author_type);
+  attachments.forEach((file, index) => {
+    const buffer = fs.readFileSync(file.path);
+    const blob = new Blob([buffer], { type: file.mimeType || "application/octet-stream" });
+    form.set(`comment[attachments][${index}][attachment]`, blob, sanitizeFileName(file.fileName || `file-${index + 1}`));
+  });
+  return {
+    body: form,
+    headers: buildSupportMultipartHeaders()
+  };
+}
+
 async function sendSupportTask(task) {
   if (!isSupportTaskIntegrationConfigured()) {
     const error = new Error("Не настроен API Okdesk: укажите SUPPORT_TASK_API_URL и SUPPORT_TASK_API_TOKEN в .env");
@@ -2671,7 +2697,7 @@ async function sendSupportTaskComment(task, createPayload = {}) {
 
   const url = buildSupportUrl(`${issueId}/comments`);
   const request = pendingAttachments.length
-    ? buildSupportTaskCommentMultipart(task, createPayload, pendingAttachments)
+    ? buildSupportTaskCommentFormData(task, createPayload, pendingAttachments)
     : {
         headers: buildSupportHeaders(),
         body: JSON.stringify(buildSupportTaskCommentPayload(task, createPayload))
@@ -2692,9 +2718,19 @@ async function sendSupportTaskComment(task, createPayload = {}) {
     const message = payload.message || payload.error || text || response.statusText;
     throw new Error(`Okdesk comment ${response.status}: ${message}`);
   }
+  if (pendingAttachments.length && !getSupportAttachmentCount(payload)) {
+    throw new Error("Okdesk comment accepted, but did not return uploaded attachments");
+  }
   task.commentSentAt = new Date().toISOString();
   for (const file of pendingAttachments) file.sentAt = task.commentSentAt;
   return payload;
+}
+
+function getSupportAttachmentCount(payload = {}) {
+  if (Array.isArray(payload.attachments)) return payload.attachments.length;
+  if (Array.isArray(payload.comment?.attachments)) return payload.comment.attachments.length;
+  if (Array.isArray(payload.data?.attachments)) return payload.data.attachments.length;
+  return 0;
 }
 
 async function trySendSupportTask(task) {
