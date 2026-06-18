@@ -337,15 +337,12 @@ function normalizeTerminal(unit, orgName, clientName) {
 
 function normalizeStatus(unit) {
   const modules = flattenModules(unit.modules || []);
-  const statuses = modules
-    .map(module => String(module.status || "").toLowerCase())
-    .filter(Boolean);
 
   const offlineMs = getOfflineMs(unit.last_seen_at);
   const dayMs = 24 * 60 * 60 * 1000;
   const monthMs = 30 * dayMs;
   const isOnline = offlineMs <= getOnlineGraceMs();
-  const hasError = statuses.some(status => ["fatal", "error", "warning"].includes(status));
+  const hasError = modules.some(module => isRealTerminalError(module));
   const hasAcqError = hasAcqMarker(modules);
   if (isOnline) return hasError || hasAcqError ? "error" : "online";
   if (offlineMs >= monthMs) return "offline_stale";
@@ -367,7 +364,7 @@ function getErrorDetails(unit) {
   const details = [];
   for (const module of modules) {
     const status = String(module.status || "").trim().toLowerCase();
-    const isBadStatus = ["fatal", "error", "warning"].includes(status);
+    const isBadStatus = isRealTerminalError(module);
     const isBadAcq = isAcqModule(module) && Boolean(status && !["ok", "disabled"].includes(status));
     if (!isBadStatus && !isBadAcq) continue;
     const code = normalizeErrorCode(module);
@@ -386,12 +383,28 @@ function getErrorDetails(unit) {
   return uniqueErrorDetails(details);
 }
 
+function isRealTerminalError(module) {
+  const status = String(module.status || "").trim().toLowerCase();
+  if (!["fatal", "error", "warning"].includes(status)) return false;
+  if (isTaskModule(module)) return false;
+  return true;
+}
+
 function normalizeErrorCode(module) {
   if (isAcqModule(module)) return "ACQ";
   return String(module.name || module.id || "MODULE")
     .replace(/^vending_/i, "")
     .trim()
     .toUpperCase() || "MODULE";
+}
+
+function isTaskModule(module) {
+  const moduleValues = [
+    module.id,
+    module.name,
+    module.full_name
+  ].map(value => String(value || "").trim().toUpperCase());
+  return moduleValues.some(value => value === "TASK" || value.endsWith("_TASK") || value.includes("TASKS"));
 }
 
 function uniqueErrorDetails(details) {
