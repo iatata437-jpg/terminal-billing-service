@@ -2752,6 +2752,66 @@ function getSupportAttachmentCount(payload = {}) {
   return 0;
 }
 
+async function createSupportTaskComment(task, body = {}) {
+  if (!isSupportTaskIntegrationConfigured()) {
+    const error = new Error("Не настроен API Okdesk");
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!task.externalId) {
+    const error = new Error("Заявка еще не отправлена в Okdesk");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const content = String(body.content || body.comment || "").trim();
+  const files = Array.isArray(body.files) ? body.files : [];
+  if (!content && !files.length) {
+    const error = new Error("Напишите комментарий или прикрепите файл");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const form = new FormData();
+  form.set("comment[content]", `<p>${escapeHtml(content || "Вложения к заявке").replace(/\n/g, "<br>")}</p>`);
+  form.set("comment[public]", "true");
+  files.forEach((file, index) => {
+    if (!file?.buffer?.length) return;
+    if (file.buffer.length > TASK_ATTACHMENT_MAX_BYTES) {
+      const error = new Error(`Файл "${file.fileName || `file-${index + 1}`}" больше 75 МБ`);
+      error.statusCode = 400;
+      throw error;
+    }
+    const blob = new Blob([file.buffer], { type: file.mimeType || "application/octet-stream" });
+    form.set(`comment[attachments][${index}][attachment]`, blob, sanitizeFileName(file.fileName || `file-${index + 1}`));
+  });
+
+  const response = await fetch(buildSupportUrl(`${task.externalId}/comments`).toString(), {
+    method: "POST",
+    headers: buildSupportMultipartHeaders(),
+    body: form
+  });
+  const text = await response.text();
+  let payload = {};
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    payload = { raw: text };
+  }
+  if (!response.ok) {
+    const message = payload.message || payload.error || text || response.statusText;
+    const error = new Error(`Okdesk comment ${response.status}: ${message}`);
+    error.statusCode = response.status;
+    throw error;
+  }
+  if (files.length && !getSupportAttachmentCount(payload)) {
+    const error = new Error("Okdesk принял комментарий, но не вернул загруженные файлы");
+    error.statusCode = 502;
+    throw error;
+  }
+  return publicSupportComment(payload);
+}
+
 async function fetchSupportTaskComments(task) {
   if (!isSupportTaskIntegrationConfigured()) {
     const error = new Error("Не настроен API Okdesk");
@@ -2918,6 +2978,27 @@ async function handleApi(req, res, url) {
       const comments = await fetchSupportTaskComments(task);
       return sendJson(res, 200, {
         task: publicTask(task),
+        comments
+      });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "POST" && url.pathname.startsWith("/api/tasks/") && url.pathname.endsWith("/comments")) {
+    const taskId = decodeURIComponent(url.pathname.replace("/api/tasks/", "").replace("/comments", "").replace(/\/$/, ""));
+    const task = db.tasks.find(item => item.id === taskId);
+    if (!task) return sendJson(res, 404, { message: "Задача не найдена" });
+    if (task.clientId && !canManageClient(session, task.clientId)) {
+      return sendJson(res, 403, { message: "Нет доступа к этой задаче" });
+    }
+    try {
+      const body = await collectTaskBody(req);
+      const comment = await createSupportTaskComment(task, body);
+      const comments = await fetchSupportTaskComments(task);
+      return sendJson(res, 201, {
+        task: publicTask(task),
+        comment,
         comments
       });
     } catch (error) {

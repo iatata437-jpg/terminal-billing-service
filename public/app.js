@@ -15,6 +15,7 @@ let editingClientId = null;
 let activeViewerClientId = null;
 let activeViewerTerminalId = null;
 let activeTerminalTransactionContext = null;
+let activeTaskCommentsId = null;
 let serviceStatusDialogResolve = null;
 let vendotekClientOptions = [];
 let dashboardFiltersInitialized = false;
@@ -607,6 +608,8 @@ async function openTaskComments(taskId) {
   const list = document.querySelector("#taskCommentsList");
   if (!dialog || !list) return;
 
+  activeTaskCommentsId = taskId;
+  hideTaskCommentForm(true);
   if (title) title.textContent = task?.title || "Комментарии заявки";
   if (meta) meta.textContent = task?.externalId ? `Support ID: ${task.externalId}` : "";
   list.innerHTML = `<div class="empty-state">Загружаем комментарии из Okdesk...</div>`;
@@ -627,6 +630,8 @@ async function openTaskComments(taskId) {
 function closeTaskComments() {
   const dialog = document.querySelector("#taskCommentsDialog");
   if (!dialog) return;
+  activeTaskCommentsId = null;
+  hideTaskCommentForm(true);
   if (typeof dialog.close === "function") {
     dialog.close();
   } else {
@@ -637,6 +642,8 @@ function closeTaskComments() {
 function renderTaskComments(comments) {
   const list = document.querySelector("#taskCommentsList");
   if (!list) return;
+  const count = document.querySelector("#taskCommentsCount");
+  if (count) count.textContent = `(${comments.length})`;
   if (!comments.length) {
     list.innerHTML = `<div class="empty-state">Комментариев пока нет</div>`;
     return;
@@ -644,22 +651,112 @@ function renderTaskComments(comments) {
 
   list.innerHTML = comments.map(comment => `
     <article class="task-comment-card">
+      <div class="task-comment-avatar">${escapeHtml(getCommentInitials(comment.authorName))}</div>
+      <div class="task-comment-bubble">
       <div class="task-comment-head">
-        <strong>${escapeHtml(comment.authorName || "Okdesk")}</strong>
+        <div>
+          <strong>${escapeHtml(comment.authorName || "Okdesk")}</strong>
+          ${comment.authorType ? `<span>${escapeHtml(getCommentAuthorLabel(comment.authorType))}</span>` : ""}
+        </div>
         <span>${escapeHtml(formatDate(comment.publishedAt))}</span>
       </div>
       <p>${escapeHtml(comment.contentText || "Без текста")}</p>
       ${(comment.attachments || []).length ? `
+        <strong class="task-comment-file-count">${comment.attachments.length} вложенный файл</strong>
         <div class="task-comment-files">
           ${(comment.attachments || []).map(file => `
             ${file.url
-              ? `<a href="${escapeAttr(file.url)}" target="_blank" rel="noopener">${escapeHtml(file.fileName)}</a>`
-              : `<span>${escapeHtml(file.fileName)}</span>`}
+              ? `<a href="${escapeAttr(file.url)}" target="_blank" rel="noopener">${renderTaskFileIcon(file.fileName)}<span>${escapeHtml(shortFileName(file.fileName))}</span></a>`
+              : `<span>${renderTaskFileIcon(file.fileName)}<span>${escapeHtml(shortFileName(file.fileName))}</span></span>`}
           `).join("")}
         </div>
       ` : ""}
+      </div>
     </article>
   `).join("");
+}
+
+function showTaskCommentForm() {
+  const form = document.querySelector("#taskCommentForm");
+  if (!form) return;
+  form.classList.remove("hidden");
+  document.querySelector("#taskCommentText")?.focus();
+}
+
+function hideTaskCommentForm(reset = false) {
+  const form = document.querySelector("#taskCommentForm");
+  if (!form) return;
+  form.classList.add("hidden");
+  if (reset) form.reset();
+}
+
+async function submitTaskComment(event) {
+  event.preventDefault();
+  if (!activeTaskCommentsId) return;
+  const text = document.querySelector("#taskCommentText")?.value.trim() || "";
+  const files = Array.from(document.querySelector("#taskCommentFiles")?.files || []);
+  if (!text && !files.length) {
+    alert("Напишите комментарий или прикрепите файл");
+    return;
+  }
+  const oversized = files.find(file => file.size > 75 * 1024 * 1024);
+  if (oversized) {
+    alert(`Файл "${oversized.name}" больше 75 МБ.`);
+    return;
+  }
+
+  const payload = new FormData();
+  payload.set("content", text);
+  files.forEach(file => payload.append("files", file, file.name));
+
+  const button = event.target.querySelector("button[type='submit']");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Отправляем...";
+  }
+  try {
+    const response = await requestJson(`/api/tasks/${encodeURIComponent(activeTaskCommentsId)}/comments`, {
+      method: "POST",
+      body: payload
+    });
+    hideTaskCommentForm(true);
+    renderTaskComments(response.comments || []);
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Отправить комментарий";
+    }
+  }
+}
+
+function getCommentInitials(name = "") {
+  return String(name || "OK")
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map(part => part[0] || "")
+    .join("")
+    .toUpperCase() || "OK";
+}
+
+function getCommentAuthorLabel(type = "") {
+  const value = String(type || "").toLowerCase();
+  if (value === "employee") return "Техническая поддержка";
+  if (value === "contact") return "Клиент";
+  return type;
+}
+
+function shortFileName(name = "") {
+  const value = String(name || "Файл");
+  return value.length > 18 ? `${value.slice(0, 15)}...` : value;
+}
+
+function renderTaskFileIcon(name = "") {
+  const ext = String(name).split(".").pop().toLowerCase();
+  const label = ext === "xlsx" || ext === "xls" ? "XLS" : ext === "pdf" ? "PDF" : ext === "doc" || ext === "docx" ? "DOC" : "FILE";
+  return `<strong class="task-file-icon">${escapeHtml(label)}</strong>`;
 }
 
 async function resendTask(taskId) {
@@ -2609,6 +2706,9 @@ document.querySelector("#closeTaskComments")?.addEventListener("click", closeTas
 document.querySelector("#taskCommentsDialog")?.addEventListener("click", event => {
   if (event.target.id === "taskCommentsDialog") closeTaskComments();
 });
+document.querySelector("#showTaskCommentForm")?.addEventListener("click", showTaskCommentForm);
+document.querySelector("#cancelTaskComment")?.addEventListener("click", () => hideTaskCommentForm(true));
+document.querySelector("#taskCommentForm")?.addEventListener("submit", submitTaskComment);
 document.querySelector("#refreshTasks")?.addEventListener("click", () => loadTasks().catch(error => alert(error.message)));
 document.querySelector("#statusFilter").addEventListener("change", renderTerminals);
 ["#dashboardClientFilter", "#dashboardRegionFilter", "#dashboardStatusFilter"].forEach(selector => {

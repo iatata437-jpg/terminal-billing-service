@@ -250,10 +250,10 @@ h1 {
 }
 
 .task-comments-dialog {
-  width: min(820px, calc(100vw - 28px));
-  max-height: min(88vh, 920px);
+  width: min(1180px, calc(100vw - 28px));
+  max-height: min(92vh, 980px);
   border: 0;
-  border-radius: 12px;
+  border-radius: 8px;
   padding: 0;
   background: transparent;
   overflow: visible;
@@ -266,28 +266,82 @@ h1 {
 
 .task-comments-modal {
   display: grid;
-  gap: 16px;
-  max-height: min(88vh, 920px);
+  gap: 0;
+  max-height: min(92vh, 980px);
   overflow: auto;
-  background: var(--panel);
+  min-height: min(78vh, 760px);
+  background: #fff;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 18px;
+  border-radius: 8px;
+  padding: 0;
   box-shadow: 0 24px 80px rgba(15, 23, 42, 0.28);
+}
+
+.task-comments-modal .modal-head {
+  padding: 26px 30px 18px;
+}
+
+.task-comments-tabs {
+  display: flex;
+  gap: 10px;
+  border-bottom: 1px solid var(--line);
+  padding: 0 30px;
+}
+
+.task-comments-tabs button {
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: #e3e8ef;
+  color: var(--text);
+  padding: 13px 18px;
+  font-weight: 500;
+}
+
+.task-comments-tabs button.active {
+  background: #fff;
+}
+
+.task-comments-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 18px 30px;
+}
+
+.task-comments-toolbar button {
+  background: #ff7a2a;
+}
+
+.task-comment-form {
+  display: grid;
+  gap: 12px;
+  margin: 0 30px 18px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+  background: #fbfdff;
+}
+
+.task-comment-form textarea,
+.task-comment-form input[type="file"] {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 11px 12px;
+  background: #fff;
 }
 
 .task-comments-list {
   display: grid;
-  gap: 12px;
+  gap: 18px;
+  padding: 28px 30px 34px;
 }
 
 .task-comment-card {
   display: grid;
-  gap: 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 14px;
-  background: #f8fbfd;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 14px;
+  max-width: 760px;
 }
 
 .task-comment-head {
@@ -295,7 +349,37 @@ h1 {
   justify-content: space-between;
   gap: 12px;
   color: var(--muted);
-  font-size: 14px;
+  font-size: 15px;
+}
+
+.task-comment-head div {
+  display: grid;
+  gap: 3px;
+}
+
+.task-comment-head strong {
+  color: var(--text);
+  font-size: 18px;
+}
+
+.task-comment-avatar {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: #e9eef7;
+  color: #667085;
+  font-weight: 900;
+}
+
+.task-comment-bubble {
+  display: grid;
+  gap: 18px;
+  border-left: 3px solid #9fc1ff;
+  border-radius: 0 18px 18px 18px;
+  padding: 22px 26px;
+  background: #eef4ff;
 }
 
 .task-comment-card p {
@@ -307,18 +391,40 @@ h1 {
 .task-comment-files {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
+}
+
+.task-comment-file-count {
+  color: var(--muted);
 }
 
 .task-comment-files a,
 .task-comment-files span {
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 6px 10px;
-  background: #fff;
-  color: var(--accent-dark);
+  display: grid;
+  place-items: center;
+  gap: 8px;
+  width: 86px;
+  min-height: 92px;
+  border: 1px solid #d8e2f0;
+  border-radius: 6px;
+  padding: 10px;
+  background: #f8fbff;
+  color: var(--muted);
   font-weight: 700;
   text-decoration: none;
+  text-align: center;
+  font-size: 13px;
+}
+
+.task-file-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 34px;
+  border-radius: 4px;
+  background: #2f7d1b;
+  color: #fff;
+  font-size: 12px;
 }
 
 .task-form h3,

@@ -180,7 +180,7 @@
         </section>
 
         <dialog id="taskCommentsDialog" class="task-comments-dialog">
-          <form method="dialog" class="task-comments-modal">
+          <div class="task-comments-modal">
             <div class="modal-head">
               <div>
                 <h3 id="taskCommentsTitle">Комментарии заявки</h3>
@@ -188,8 +188,23 @@
               </div>
               <button type="button" class="icon-button" id="closeTaskComments" aria-label="Закрыть">×</button>
             </div>
+            <div class="task-comments-tabs">
+              <button type="button" class="active">Комментарии <span id="taskCommentsCount">(0)</span></button>
+              <button type="button">Вложенные заявки (0)</button>
+            </div>
+            <div class="task-comments-toolbar">
+              <button type="button" id="showTaskCommentForm">Добавить комментарий или файл</button>
+            </div>
+            <form id="taskCommentForm" class="task-comment-form hidden">
+              <textarea id="taskCommentText" rows="4" placeholder="Напишите комментарий для Okdesk"></textarea>
+              <input id="taskCommentFiles" type="file" multiple />
+              <div class="modal-actions">
+                <button type="button" class="secondary" id="cancelTaskComment">Отмена</button>
+                <button type="submit">Отправить комментарий</button>
+              </div>
+            </form>
             <div id="taskCommentsList" class="task-comments-list"></div>
-          </form>
+          </div>
         </dialog>
       </section>
 
