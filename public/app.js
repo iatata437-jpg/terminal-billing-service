@@ -475,6 +475,28 @@ async function loadTasks() {
   renderTasks();
 }
 
+function openTaskForm() {
+  renderTaskClientOptions();
+  const dialog = document.querySelector("#taskDialog");
+  if (!dialog) return;
+  if (typeof dialog.showModal === "function") {
+    dialog.showModal();
+  } else {
+    dialog.setAttribute("open", "");
+  }
+  document.querySelector("#taskTitle")?.focus();
+}
+
+function closeTaskForm() {
+  const dialog = document.querySelector("#taskDialog");
+  if (!dialog) return;
+  if (typeof dialog.close === "function") {
+    dialog.close();
+  } else {
+    dialog.removeAttribute("open");
+  }
+}
+
 function renderTasks() {
   const table = document.querySelector("#tasksTable");
   if (!table) return;
@@ -565,6 +587,7 @@ async function submitTask(event) {
     event.target.reset();
     renderTaskClientOptions();
     renderTasks();
+    closeTaskForm();
   } catch (error) {
     alert(error.message);
   } finally {
@@ -2513,6 +2536,11 @@ document.querySelector("#clientSearch").addEventListener("input", renderClients)
 document.querySelector("#stoppedClientSearch").addEventListener("input", renderStoppedClients);
 document.querySelector("#taskSearch")?.addEventListener("input", renderTasks);
 document.querySelector("#taskForm")?.addEventListener("submit", submitTask);
+document.querySelector("#openTaskForm")?.addEventListener("click", openTaskForm);
+document.querySelector("#closeTaskForm")?.addEventListener("click", closeTaskForm);
+document.querySelector("#taskDialog")?.addEventListener("click", event => {
+  if (event.target.id === "taskDialog") closeTaskForm();
+});
 document.querySelector("#refreshTasks")?.addEventListener("click", () => loadTasks().catch(error => alert(error.message)));
 document.querySelector("#statusFilter").addEventListener("change", renderTerminals);
 ["#dashboardClientFilter", "#dashboardRegionFilter", "#dashboardStatusFilter"].forEach(selector => {

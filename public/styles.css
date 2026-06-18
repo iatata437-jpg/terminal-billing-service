@@ -212,10 +212,7 @@ h1 {
 }
 
 .task-layout {
-  display: grid;
-  grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
+  display: block;
 }
 
 .task-form,
@@ -229,6 +226,27 @@ h1 {
 .task-form {
   display: grid;
   gap: 14px;
+}
+
+.task-dialog {
+  width: min(680px, calc(100vw - 28px));
+  max-height: min(88vh, 920px);
+  border: 0;
+  border-radius: 12px;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.task-dialog::backdrop {
+  background: rgba(12, 20, 32, 0.58);
+  backdrop-filter: blur(2px);
+}
+
+.task-dialog .task-form {
+  max-height: min(88vh, 920px);
+  overflow: auto;
+  box-shadow: 0 24px 80px rgba(15, 23, 42, 0.28);
 }
 
 .task-form h3,

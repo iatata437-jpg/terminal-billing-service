@@ -98,13 +98,18 @@
             <p class="section-subtitle">Создание задач для службы поддержки TermT</p>
           </div>
           <div class="section-actions">
+            <button type="button" id="openTaskForm">Создать заявку</button>
             <button type="button" id="refreshTasks">Обновить</button>
           </div>
         </div>
 
         <section class="task-layout">
+          <dialog id="taskDialog" class="task-dialog">
           <form class="task-form" id="taskForm">
-            <h3>Новая задача</h3>
+            <div class="modal-head">
+              <h3>Новая задача</h3>
+              <button type="button" class="icon-button" id="closeTaskForm" aria-label="Закрыть">×</button>
+            </div>
             <label>
               Тема
               <input id="taskTitle" type="text" placeholder="Например: не работает оплата на терминале" required />
@@ -149,6 +154,7 @@
             <p class="task-hint" id="taskIntegrationHint"></p>
             <button type="submit">Отправить задачу</button>
           </form>
+          </dialog>
 
           <div class="task-list-panel">
             <div class="section-head compact">
