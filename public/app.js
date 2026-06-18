@@ -543,6 +543,7 @@ function renderTasks() {
         </td>
         <td><span class="badge ${statusClass}">${statusText}</span></td>
         <td>
+          ${task.externalId ? `<button type="button" class="ghost" data-task-comments="${escapeAttr(task.id)}">Комментарии</button>` : ""}
           ${task.status !== "sent" ? `<button type="button" class="ghost" data-resend-task="${escapeAttr(task.id)}">Отправить</button>` : ""}
         </td>
       </tr>
@@ -596,6 +597,69 @@ async function submitTask(event) {
       button.textContent = "Отправить задачу";
     }
   }
+}
+
+async function openTaskComments(taskId) {
+  const task = tasks.find(item => item.id === taskId);
+  const dialog = document.querySelector("#taskCommentsDialog");
+  const title = document.querySelector("#taskCommentsTitle");
+  const meta = document.querySelector("#taskCommentsMeta");
+  const list = document.querySelector("#taskCommentsList");
+  if (!dialog || !list) return;
+
+  if (title) title.textContent = task?.title || "Комментарии заявки";
+  if (meta) meta.textContent = task?.externalId ? `Support ID: ${task.externalId}` : "";
+  list.innerHTML = `<div class="empty-state">Загружаем комментарии из Okdesk...</div>`;
+  if (typeof dialog.showModal === "function") {
+    dialog.showModal();
+  } else {
+    dialog.setAttribute("open", "");
+  }
+
+  try {
+    const payload = await requestJson(`/api/tasks/${encodeURIComponent(taskId)}/comments`);
+    renderTaskComments(payload.comments || []);
+  } catch (error) {
+    list.innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
+  }
+}
+
+function closeTaskComments() {
+  const dialog = document.querySelector("#taskCommentsDialog");
+  if (!dialog) return;
+  if (typeof dialog.close === "function") {
+    dialog.close();
+  } else {
+    dialog.removeAttribute("open");
+  }
+}
+
+function renderTaskComments(comments) {
+  const list = document.querySelector("#taskCommentsList");
+  if (!list) return;
+  if (!comments.length) {
+    list.innerHTML = `<div class="empty-state">Комментариев пока нет</div>`;
+    return;
+  }
+
+  list.innerHTML = comments.map(comment => `
+    <article class="task-comment-card">
+      <div class="task-comment-head">
+        <strong>${escapeHtml(comment.authorName || "Okdesk")}</strong>
+        <span>${escapeHtml(formatDate(comment.publishedAt))}</span>
+      </div>
+      <p>${escapeHtml(comment.contentText || "Без текста")}</p>
+      ${(comment.attachments || []).length ? `
+        <div class="task-comment-files">
+          ${(comment.attachments || []).map(file => `
+            ${file.url
+              ? `<a href="${escapeAttr(file.url)}" target="_blank" rel="noopener">${escapeHtml(file.fileName)}</a>`
+              : `<span>${escapeHtml(file.fileName)}</span>`}
+          `).join("")}
+        </div>
+      ` : ""}
+    </article>
+  `).join("");
 }
 
 async function resendTask(taskId) {
@@ -2541,6 +2605,10 @@ document.querySelector("#closeTaskForm")?.addEventListener("click", closeTaskFor
 document.querySelector("#taskDialog")?.addEventListener("click", event => {
   if (event.target.id === "taskDialog") closeTaskForm();
 });
+document.querySelector("#closeTaskComments")?.addEventListener("click", closeTaskComments);
+document.querySelector("#taskCommentsDialog")?.addEventListener("click", event => {
+  if (event.target.id === "taskCommentsDialog") closeTaskComments();
+});
 document.querySelector("#refreshTasks")?.addEventListener("click", () => loadTasks().catch(error => alert(error.message)));
 document.querySelector("#statusFilter").addEventListener("change", renderTerminals);
 ["#dashboardClientFilter", "#dashboardRegionFilter", "#dashboardStatusFilter"].forEach(selector => {
@@ -2678,6 +2746,12 @@ document.addEventListener("click", event => {
   const resendTaskButton = event.target.closest("[data-resend-task]");
   if (resendTaskButton) {
     resendTask(resendTaskButton.dataset.resendTask);
+    return;
+  }
+
+  const taskCommentsButton = event.target.closest("[data-task-comments]");
+  if (taskCommentsButton) {
+    openTaskComments(taskCommentsButton.dataset.taskComments);
     return;
   }
 

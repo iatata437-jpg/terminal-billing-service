@@ -249,6 +249,78 @@ h1 {
   box-shadow: 0 24px 80px rgba(15, 23, 42, 0.28);
 }
 
+.task-comments-dialog {
+  width: min(820px, calc(100vw - 28px));
+  max-height: min(88vh, 920px);
+  border: 0;
+  border-radius: 12px;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.task-comments-dialog::backdrop {
+  background: rgba(12, 20, 32, 0.58);
+  backdrop-filter: blur(2px);
+}
+
+.task-comments-modal {
+  display: grid;
+  gap: 16px;
+  max-height: min(88vh, 920px);
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  box-shadow: 0 24px 80px rgba(15, 23, 42, 0.28);
+}
+
+.task-comments-list {
+  display: grid;
+  gap: 12px;
+}
+
+.task-comment-card {
+  display: grid;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px;
+  background: #f8fbfd;
+}
+
+.task-comment-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.task-comment-card p {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.45;
+}
+
+.task-comment-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.task-comment-files a,
+.task-comment-files span {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 6px 10px;
+  background: #fff;
+  color: var(--accent-dark);
+  font-weight: 700;
+  text-decoration: none;
+}
+
 .task-form h3,
 .task-list-panel h3 {
   margin: 0;

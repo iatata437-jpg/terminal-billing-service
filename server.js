@@ -2752,6 +2752,78 @@ function getSupportAttachmentCount(payload = {}) {
   return 0;
 }
 
+async function fetchSupportTaskComments(task) {
+  if (!isSupportTaskIntegrationConfigured()) {
+    const error = new Error("Не настроен API Okdesk");
+    error.statusCode = 400;
+    throw error;
+  }
+  if (!task.externalId) {
+    const error = new Error("Заявка еще не отправлена в Okdesk");
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const response = await fetch(buildSupportUrl(`${task.externalId}/comments`).toString(), {
+    method: "GET",
+    headers: buildSupportHeaders()
+  });
+  const text = await response.text();
+  let payload = [];
+  try {
+    payload = text ? JSON.parse(text) : [];
+  } catch {
+    payload = [];
+  }
+  if (!response.ok) {
+    const message = payload.message || payload.error || text || response.statusText;
+    const error = new Error(`Okdesk comments ${response.status}: ${message}`);
+    error.statusCode = response.status;
+    throw error;
+  }
+  return Array.isArray(payload) ? payload.map(publicSupportComment) : [];
+}
+
+function publicSupportComment(comment = {}) {
+  const content = String(comment.content || "");
+  const author = comment.author || {};
+  return {
+    id: comment.id || "",
+    contentHtml: content,
+    contentText: htmlToPlainText(content),
+    publishedAt: comment.published_at || comment.created_at || "",
+    authorName: author.name || comment.author_name || "",
+    authorType: author.type || comment.author_type || "",
+    attachments: (comment.attachments || []).map(file => ({
+      id: file.id || "",
+      fileName: file.attachment_file_name || file.file_name || file.name || "Файл",
+      size: file.attachment_file_size || file.size || 0,
+      url: file.url || file.download_url || file.attachment_url || "",
+      isPublic: file.is_public ?? true
+    }))
+  };
+}
+
+function htmlToPlainText(html = "") {
+  return decodeHtmlEntities(String(html)
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim());
+}
+
+function decodeHtmlEntities(value = "") {
+  return String(value)
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#039;/g, "'")
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+}
+
 async function trySendSupportTask(task) {
   try {
     const payload = task.externalId ? {} : await sendSupportTask(task);
@@ -2829,6 +2901,24 @@ async function handleApi(req, res, url) {
           configured: isSupportTaskIntegrationConfigured(),
           url: SUPPORT_TASK_API_URL
         }
+      });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "GET" && url.pathname.startsWith("/api/tasks/") && url.pathname.endsWith("/comments")) {
+    const taskId = decodeURIComponent(url.pathname.replace("/api/tasks/", "").replace("/comments", "").replace(/\/$/, ""));
+    const task = db.tasks.find(item => item.id === taskId);
+    if (!task) return sendJson(res, 404, { message: "Задача не найдена" });
+    if (task.clientId && !canManageClient(session, task.clientId)) {
+      return sendJson(res, 403, { message: "Нет доступа к этой задаче" });
+    }
+    try {
+      const comments = await fetchSupportTaskComments(task);
+      return sendJson(res, 200, {
+        task: publicTask(task),
+        comments
       });
     } catch (error) {
       return sendJson(res, error.statusCode || 400, { message: error.message });

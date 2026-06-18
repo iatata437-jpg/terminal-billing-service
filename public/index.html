@@ -178,6 +178,19 @@
             </div>
           </div>
         </section>
+
+        <dialog id="taskCommentsDialog" class="task-comments-dialog">
+          <form method="dialog" class="task-comments-modal">
+            <div class="modal-head">
+              <div>
+                <h3 id="taskCommentsTitle">Комментарии заявки</h3>
+                <p id="taskCommentsMeta" class="client-meta"></p>
+              </div>
+              <button type="button" class="icon-button" id="closeTaskComments" aria-label="Закрыть">×</button>
+            </div>
+            <div id="taskCommentsList" class="task-comments-list"></div>
+          </form>
+        </dialog>
       </section>
 
       <section class="view" id="clientsView">
