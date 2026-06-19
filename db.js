@@ -13,6 +13,8 @@ const STATE_KEYS = [
   "vendotekTransactions",
   "vendotekTransactionSync",
   "terminalStatsCache",
+  "vendotekClientsCache",
+  "dashboardAnalyticsCache",
   "availabilityHistory",
   "availabilityDaily",
   "sessions"

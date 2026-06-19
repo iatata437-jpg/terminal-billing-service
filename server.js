@@ -52,6 +52,7 @@ const vendotekCache = {
   sync: null,
   promise: null
 };
+let dashboardAnalyticsRefreshPromise = null;
 const vendotekOrgCache = {
   expiresAt: 0,
   organizations: null,
@@ -130,6 +131,8 @@ function normalizeDb(db) {
   db.vendotekTransactions ||= {};
   db.vendotekTransactionSync ||= {};
   db.terminalStatsCache ||= null;
+  db.vendotekClientsCache ||= null;
+  db.dashboardAnalyticsCache ||= null;
   db.availabilityHistory ||= [];
   db.availabilityDaily ||= {};
   db.sessions ||= {};
@@ -549,6 +552,91 @@ async function fetchVendotekOrganizations(force = false) {
   return vendotekOrgCache.promise;
 }
 
+function saveVendotekClientsSnapshot(clients = [], sync = {}) {
+  try {
+    const db = readDb();
+    db.vendotekClientsCache = {
+      clients,
+      sync,
+      cachedAt: new Date().toISOString()
+    };
+    writeDb(db);
+    if (USE_SQL_DB) getSqlStore().flushSync(db);
+  } catch (error) {
+    console.error(`Vendotek clients cache save failed: ${error.message}`);
+  }
+}
+
+function readVendotekClientsSnapshot(db = readDb()) {
+  const snapshot = db.vendotekClientsCache;
+  if (!snapshot || !Array.isArray(snapshot.clients)) return null;
+  return snapshot;
+}
+
+function getCachedVendotekClients(db = readDb()) {
+  if (Array.isArray(vendotekCache.clients) && vendotekCache.clients.length) {
+    return {
+      clients: vendotekCache.clients,
+      sync: {
+        ...(vendotekCache.sync || {}),
+        source: "vendotek-cache",
+        message: "Показаны последние данные Vendotek. Обновление выполняется в фоне."
+      }
+    };
+  }
+
+  const snapshot = readVendotekClientsSnapshot(db);
+  if (snapshot) {
+    return {
+      clients: snapshot.clients,
+      sync: {
+        ...(snapshot.sync || {}),
+        source: "vendotek-snapshot",
+        cachedAt: snapshot.cachedAt,
+        message: `Показан последний снимок Vendotek от ${new Date(snapshot.cachedAt).toLocaleString("ru-RU")}. Обновление выполняется в фоне.`
+      }
+    };
+  }
+
+  return null;
+}
+
+function hasDefaultDashboardFilters(filters = {}) {
+  return !String(filters.client || "").trim()
+    && !String(filters.region || "").trim()
+    && String(filters.status || "all") === "all";
+}
+
+function saveDashboardAnalyticsSnapshot(analytics) {
+  if (!analytics || !hasDefaultDashboardFilters(analytics.appliedFilters || {})) return;
+  try {
+    const db = readDb();
+    db.dashboardAnalyticsCache = {
+      analytics,
+      cachedAt: new Date().toISOString()
+    };
+    writeDb(db);
+    if (USE_SQL_DB) getSqlStore().flushSync(db);
+  } catch (error) {
+    console.error(`Dashboard analytics cache save failed: ${error.message}`);
+  }
+}
+
+function readDashboardAnalyticsSnapshot(db = readDb(), filters = {}) {
+  if (!hasDefaultDashboardFilters(filters)) return null;
+  const snapshot = db.dashboardAnalyticsCache;
+  if (!snapshot?.analytics) return null;
+  return {
+    ...snapshot.analytics,
+    sync: {
+      ...(snapshot.analytics.sync || {}),
+      source: "dashboard-cache",
+      cachedAt: snapshot.cachedAt,
+      message: `Показан последний dashboard от ${new Date(snapshot.cachedAt).toLocaleString("ru-RU")}. Обновление выполняется в фоне.`
+    }
+  };
+}
+
 async function fetchVendotekClientByOrg(orgName, force = false) {
   const cached = vendotekClientCache.get(orgName);
   if (!force && cached?.client && cached.expiresAt > Date.now()) {
@@ -928,6 +1016,11 @@ function buildTerminalAnalyticsPayload(db, clients, sync, filters = {}) {
   return {
     sync,
     generatedAt: new Date().toISOString(),
+    appliedFilters: {
+      client: filters.client || "",
+      region: filters.region || "",
+      status: filters.status || "all"
+    },
     filters: {
       clients: clients.map(client => ({ id: client.orgCode || client.id || client.name, name: terminalClientName(client) }))
         .filter(client => client.id || client.name)
@@ -948,12 +1041,79 @@ function buildTerminalAnalyticsPayload(db, clients, sync, filters = {}) {
 
 async function fetchVendotekTerminalAnalytics(db, force = false, filters = {}) {
   const loaded = await fetchVendotekClients(force);
+  saveVendotekClientsSnapshot(loaded.clients, loaded.sync);
   const terminals = loaded.clients.flatMap(client => client.terminals || []);
   const counts = statusCountsFromTerminals(terminals);
   const stats = { ...terminalStatsFromCounts(counts, terminals.length), sync: loaded.sync };
   saveTerminalStatsCache(stats);
   const analyticsDb = recordAvailabilitySample(stats) || readDb();
-  return buildTerminalAnalyticsPayload(analyticsDb, loaded.clients, loaded.sync, filters);
+  const analytics = buildTerminalAnalyticsPayload(analyticsDb, loaded.clients, loaded.sync, filters);
+  saveDashboardAnalyticsSnapshot(analytics);
+  return analytics;
+}
+
+function buildCachedTerminalAnalytics(db, filters = {}) {
+  const dashboardSnapshot = readDashboardAnalyticsSnapshot(db, filters);
+  if (dashboardSnapshot) {
+    return {
+      analytics: dashboardSnapshot,
+      cached: true
+    };
+  }
+
+  const cached = getCachedVendotekClients(db);
+  if (cached) {
+    return {
+      analytics: buildTerminalAnalyticsPayload(db, cached.clients, cached.sync, filters),
+      cached: true
+    };
+  }
+
+  const sync = {
+    ok: false,
+    source: "vendotek-empty-cache",
+    message: "Vendotek обновляется в фоне. Последний снимок еще не создан, повторите обновление через несколько секунд."
+  };
+  return {
+    analytics: buildTerminalAnalyticsPayload(db, [], sync, filters),
+    cached: true
+  };
+}
+
+function refreshDashboardAnalyticsInBackground(filters = {}) {
+  if (!dashboardAnalyticsRefreshPromise) {
+    dashboardAnalyticsRefreshPromise = fetchVendotekTerminalAnalytics(readDb(), true, filters)
+      .catch(error => {
+        console.error(`Dashboard analytics background refresh failed: ${error.message}`);
+        return null;
+      })
+      .finally(() => {
+        dashboardAnalyticsRefreshPromise = null;
+      });
+  }
+  return dashboardAnalyticsRefreshPromise;
+}
+
+async function fetchDashboardAnalyticsFast(db, force = false, filters = {}) {
+  if (!force) {
+    try {
+      return {
+        analytics: await fetchVendotekTerminalAnalytics(db, false, filters),
+        cached: false
+      };
+    } catch (error) {
+      const cached = buildCachedTerminalAnalytics(readDb(), filters);
+      cached.analytics.sync = {
+        ...(cached.analytics.sync || {}),
+        ok: false,
+        message: `Vendotek временно не ответил. Показаны последние сохраненные данные. ${error.message}`
+      };
+      return cached;
+    }
+  }
+
+  refreshDashboardAnalyticsInBackground(filters);
+  return buildCachedTerminalAnalytics(readDb(), filters);
 }
 
 function analyticsToWorkbook(analytics) {
@@ -3026,12 +3186,16 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "GET" && url.pathname === "/api/dashboard-analytics") {
-    const analytics = await fetchVendotekTerminalAnalytics(db, url.searchParams.get("refresh") === "1", {
+    const result = await fetchDashboardAnalyticsFast(db, url.searchParams.get("refresh") === "1", {
       client: url.searchParams.get("client") || "",
       region: url.searchParams.get("region") || "",
       status: url.searchParams.get("status") || "all"
     });
-    return sendJson(res, 200, { analytics });
+    return sendJson(res, 200, {
+      analytics: result.analytics,
+      cached: result.cached,
+      refreshing: Boolean(dashboardAnalyticsRefreshPromise)
+    });
   }
 
   if (req.method === "GET" && url.pathname === "/api/dashboard-analytics/export") {
