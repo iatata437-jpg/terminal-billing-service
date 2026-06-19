@@ -791,9 +791,7 @@ function collectVmsConfigErrorTerminals(clients = []) {
 function shouldCreateVmsConfigTask(existing, nowMs) {
   if (!existing) return true;
   if (existing.status === "resolved") return true;
-  const lastAttempt = Date.parse(existing.sentAt || existing.failedAt || existing.createdAt || "");
-  if (!Number.isFinite(lastAttempt)) return true;
-  return nowMs - lastAttempt >= AUTO_TMS_CONFIG_TASK_COOLDOWN_MS;
+  return false;
 }
 
 function extractVendotekCommandId(result = {}) {
@@ -812,6 +810,8 @@ function isVendotekCommandCompleted(payload = {}) {
 function shouldEscalateVmcToSupport(record, detectedItem, nowMs) {
   if (!record || !detectedItem || record.supportTaskId || record.supportTaskLocalId) return false;
   if (String(record.errorCode || "").toUpperCase() !== "VMC") return false;
+  if (record.status !== "waiting_after_tms") return false;
+  if (record.tmsCompletedBy !== "vendotek-command-status") return false;
   const completedAt = Date.parse(record.tmsCompletedAt || "");
   return Number.isFinite(completedAt) && nowMs - completedAt >= AUTO_TMS_CONFIG_SUPPORT_DELAY_MS;
 }
@@ -928,6 +928,7 @@ async function processTerminalErrorAutomation(clients = []) {
         task.updatedAt = task.tmsStatusCheckedAt;
         if (isVendotekCommandCompleted(statusPayload)) {
           task.tmsCompletedAt = task.tmsStatusCheckedAt;
+          task.tmsCompletedBy = "vendotek-command-status";
           task.status = "waiting_after_tms";
         }
         changed = true;
@@ -990,6 +991,18 @@ async function processTerminalErrorAutomation(clients = []) {
 
     record.attempts = Number(record.attempts || 0) + 1;
     record.resolvedAt = "";
+    record.tmsCompletedAt = "";
+    record.tmsCompletedBy = "";
+    record.tmsCommandStatus = "";
+    record.tmsCommandPayload = {};
+    record.tmsStatusCheckedAt = "";
+    record.tmsStatusLastError = "";
+    record.supportTaskLocalId = "";
+    record.supportTaskId = "";
+    record.supportTaskUrl = "";
+    record.supportTaskStatus = "";
+    record.supportTaskSentAt = "";
+    record.supportLastError = "";
 
     try {
       const result = await vendotek.updateUnitConfiguration(unitId, VENDOTEK_UPDATE_CONFIG_COMMAND_TYPES);
