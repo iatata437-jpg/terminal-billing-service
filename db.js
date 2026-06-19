@@ -9,6 +9,8 @@ const STATE_KEYS = [
   "qrPayments",
   "terminalDocuments",
   "terminalPaymentCommands",
+  "terminalAutoTasks",
+  "notifications",
   "tasks",
   "vendotekTransactions",
   "vendotekTransactionSync",

@@ -35,6 +35,18 @@ const SUPPORT_TASK_TOKEN_QUERY_NAME = process.env.SUPPORT_TASK_TOKEN_QUERY_NAME 
 const SUPPORT_TASK_AUTHOR_ID = process.env.SUPPORT_TASK_AUTHOR_ID || "";
 const SUPPORT_TASK_AUTHOR_TYPE = process.env.SUPPORT_TASK_AUTHOR_TYPE || "employee";
 const APP_TIME_ZONE = process.env.APP_TIME_ZONE || "Asia/Bishkek";
+const AUTO_TMS_CONFIG_TASKS_ENABLED = process.env.AUTO_TMS_CONFIG_TASKS_ENABLED !== "false";
+const AUTO_TMS_CONFIG_TASK_COOLDOWN_MS = Number(process.env.AUTO_TMS_CONFIG_TASK_COOLDOWN_MS || 12 * 60 * 60 * 1000);
+const AUTO_TMS_CONFIG_SUPPORT_DELAY_MS = Number(process.env.AUTO_TMS_CONFIG_SUPPORT_DELAY_MS || 10 * 60 * 1000);
+const AUTO_TMS_CONFIG_TASK_LIMIT = Number(process.env.AUTO_TMS_CONFIG_TASK_LIMIT || 5);
+const AUTO_TMS_CONFIG_ERROR_CODES = String(process.env.AUTO_TMS_CONFIG_ERROR_CODES || "VMS,VMC")
+  .split(",")
+  .map(value => value.trim().toUpperCase())
+  .filter(Boolean);
+const VENDOTEK_UPDATE_CONFIG_COMMAND_TYPES = String(process.env.VENDOTEK_UPDATE_CONFIG_COMMAND_TYPES || "update-configuration,update-config,refresh-configuration,update_configuration")
+  .split(",")
+  .map(value => value.trim())
+  .filter(Boolean);
 const TASK_ATTACHMENT_MAX_BYTES = 75 * 1024 * 1024;
 const TASK_REQUEST_MAX_BYTES = Number(process.env.TASK_REQUEST_MAX_BYTES || 260 * 1024 * 1024);
 
@@ -60,6 +72,7 @@ const vendotekOrgCache = {
 };
 const vendotekClientCache = new Map();
 const transactionBackfillJobs = new Map();
+let terminalErrorAutomationPromise = null;
 const CLIENT_TERMINAL_CACHE_TTL_MS = Number(process.env.VENDOTEK_CLIENT_CACHE_TTL_MS || 10_000);
 
 const mimeTypes = {
@@ -127,6 +140,8 @@ function normalizeDb(db) {
   db.qrPayments ||= [];
   db.terminalDocuments ||= {};
   db.terminalPaymentCommands ||= [];
+  db.terminalAutoTasks ||= [];
+  db.notifications ||= [];
   db.tasks ||= [];
   db.vendotekTransactions ||= {};
   db.vendotekTransactionSync ||= {};
@@ -739,6 +754,264 @@ function terminalStatsFromCounts(counts, total) {
   };
 }
 
+function terminalAutomationKey(terminal, code = "VMS") {
+  const terminalRef = terminal.unitId || terminal.id || terminal.serialNumber || terminal.tid || "";
+  return `${terminalRef}:${code}`.toLowerCase();
+}
+
+function findVmsConfigError(terminal = {}) {
+  if (terminal.status !== "error") return null;
+  const details = Array.isArray(terminal.errorDetails) ? terminal.errorDetails : [];
+  return details.find(detail => {
+    const code = String(detail.code || detail.module || "").toUpperCase();
+    const text = String(detail.text || "").toLowerCase();
+    return AUTO_TMS_CONFIG_ERROR_CODES.some(targetCode =>
+      code.includes(targetCode) || text.includes(targetCode.toLowerCase())
+    );
+  }) || null;
+}
+
+function collectVmsConfigErrorTerminals(clients = []) {
+  const rows = [];
+  for (const client of clients) {
+    for (const terminal of client.terminals || []) {
+      const error = findVmsConfigError(terminal);
+      if (!error) continue;
+      rows.push({
+        client,
+        terminal,
+        error,
+        key: terminalAutomationKey(terminal, "VMS_CONFIG")
+      });
+    }
+  }
+  return rows;
+}
+
+function shouldCreateVmsConfigTask(existing, nowMs) {
+  if (!existing) return true;
+  if (existing.status === "resolved") return true;
+  const lastAttempt = Date.parse(existing.sentAt || existing.failedAt || existing.createdAt || "");
+  if (!Number.isFinite(lastAttempt)) return true;
+  return nowMs - lastAttempt >= AUTO_TMS_CONFIG_TASK_COOLDOWN_MS;
+}
+
+function extractVendotekCommandId(result = {}) {
+  return result.command_id
+    || result.commandId
+    || result.id
+    || result?.command?.id
+    || "";
+}
+
+function isVendotekCommandCompleted(payload = {}) {
+  const status = String(payload.status || payload.result || payload.state || "").trim().toLowerCase();
+  return ["ok", "success", "completed", "done"].includes(status);
+}
+
+function shouldEscalateVmcToSupport(record, detectedItem, nowMs) {
+  if (!record || !detectedItem || record.supportTaskId || record.supportTaskLocalId) return false;
+  if (String(record.errorCode || "").toUpperCase() !== "VMC") return false;
+  const completedAt = Date.parse(record.tmsCompletedAt || "");
+  return Number.isFinite(completedAt) && nowMs - completedAt >= AUTO_TMS_CONFIG_SUPPORT_DELAY_MS;
+}
+
+function buildAutoVmcSupportTask(record, detectedItem) {
+  const { client, terminal } = detectedItem;
+  const terminalRef = terminal.serialNumber || terminal.tid || terminal.terminalNumber || terminal.id || record.serialNumber || record.terminalId || "";
+  return {
+    id: `task-${crypto.randomUUID()}`,
+    title: "Ошибка VMC",
+    description: `Добрый день, просьба проверить терминал ${terminalRef}`,
+    clientId: client?.id || record.clientId || "",
+    clientName: client?.name || record.clientName || "",
+    terminalRef,
+    equipmentRef: "",
+    issueType: "",
+    comment: "",
+    attachments: [],
+    status: "pending",
+    externalId: "",
+    externalUrl: "",
+    lastError: "",
+    commentSentAt: "",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    createdBy: "system:auto-vmc",
+    sentAt: "",
+    source: "auto-vmc",
+    autoTaskKey: record.key || ""
+  };
+}
+
+function addNotification(db, notification) {
+  db.notifications ||= [];
+  db.notifications.push({
+    id: `notification-${crypto.randomUUID()}`,
+    type: "info",
+    role: "admin",
+    readAt: "",
+    createdAt: new Date().toISOString(),
+    ...notification
+  });
+  db.notifications = db.notifications.slice(-100);
+}
+
+async function escalateVmcToSupport(db, record, detectedItem) {
+  const task = buildAutoVmcSupportTask(record, detectedItem);
+  db.tasks.push(task);
+  await trySendSupportTask(task);
+
+  record.supportTaskLocalId = task.id;
+  record.supportTaskId = task.externalId || "";
+  record.supportTaskUrl = task.externalUrl || "";
+  record.supportTaskStatus = task.status;
+  record.supportTaskSentAt = task.sentAt || "";
+  record.supportLastError = task.lastError || "";
+  record.updatedAt = new Date().toISOString();
+  record.status = task.status === "sent" ? "support_sent" : "support_failed";
+
+  if (task.status === "sent") {
+    addNotification(db, {
+      title: "Поставлена задача VMC",
+      message: `По терминалу ${task.terminalRef} поставлена задача VMC`,
+      taskId: task.id,
+      externalId: task.externalId,
+      terminalRef: task.terminalRef
+    });
+  }
+
+  return task;
+}
+
+function queueTerminalErrorAutomation(clients = []) {
+  if (!AUTO_TMS_CONFIG_TASKS_ENABLED || terminalErrorAutomationPromise) return;
+  terminalErrorAutomationPromise = processTerminalErrorAutomation(clients)
+    .catch(error => {
+      console.error(`Terminal error automation failed: ${error.message}`);
+    })
+    .finally(() => {
+      terminalErrorAutomationPromise = null;
+    });
+}
+
+async function processTerminalErrorAutomation(clients = []) {
+  const detected = collectVmsConfigErrorTerminals(clients);
+  const detectedMap = new Map(detected.map(item => [item.key, item]));
+  const detectedKeys = new Set(detected.map(item => item.key));
+  const db = readDb();
+  const tasks = db.terminalAutoTasks ||= [];
+  const now = new Date();
+  const nowMs = now.getTime();
+  const vendotek = createVendotekClient();
+  let changed = false;
+
+  for (const task of tasks) {
+    if (task.kind === "vms-config-update" && !task.resolvedAt && !detectedKeys.has(task.key)) {
+      task.status = "resolved";
+      task.resolvedAt = now.toISOString();
+      task.updatedAt = task.resolvedAt;
+      changed = true;
+      continue;
+    }
+
+    if (task.kind !== "vms-config-update" || task.resolvedAt || !detectedKeys.has(task.key)) continue;
+
+    const commandId = task.vendotekCommandId;
+    if (commandId && !task.tmsCompletedAt) {
+      try {
+        const statusPayload = await vendotek.fetchUnitCommandStatus(task.unitId || task.terminalId, commandId);
+        task.tmsCommandStatus = statusPayload?.status || "";
+        task.tmsCommandPayload = statusPayload || {};
+        task.tmsStatusCheckedAt = new Date().toISOString();
+        task.tmsStatusLastError = "";
+        task.updatedAt = task.tmsStatusCheckedAt;
+        if (isVendotekCommandCompleted(statusPayload)) {
+          task.tmsCompletedAt = task.tmsStatusCheckedAt;
+          task.status = "waiting_after_tms";
+        }
+        changed = true;
+      } catch (error) {
+        task.tmsStatusCheckedAt = new Date().toISOString();
+        task.tmsStatusLastError = error.message;
+        task.updatedAt = task.tmsStatusCheckedAt;
+        changed = true;
+      }
+    }
+
+    if (task.tmsCompletedAt && task.status === "tms_sent") {
+      task.status = "waiting_after_tms";
+      task.updatedAt = new Date().toISOString();
+      changed = true;
+    }
+
+    if (shouldEscalateVmcToSupport(task, detectedMap.get(task.key), nowMs)) {
+      await escalateVmcToSupport(db, task, detectedMap.get(task.key));
+      changed = true;
+    }
+  }
+
+  const candidates = detected.filter(item => {
+    const existing = tasks.find(task => task.key === item.key && task.kind === "vms-config-update");
+    return shouldCreateVmsConfigTask(existing, nowMs);
+  }).slice(0, Math.max(0, AUTO_TMS_CONFIG_TASK_LIMIT));
+
+  if (!candidates.length) {
+    if (changed) writeDb(db);
+    return;
+  }
+
+  for (const item of candidates) {
+    const { client, terminal, error, key } = item;
+    const unitId = terminal.unitId || terminal.id;
+    const existing = tasks.find(task => task.key === key && task.kind === "vms-config-update");
+    const record = existing || {
+      id: `auto-vms-config-${crypto.randomUUID()}`,
+      key,
+      kind: "vms-config-update",
+      status: "pending",
+      attempts: 0,
+      createdAt: now.toISOString()
+    };
+
+    Object.assign(record, {
+      clientId: client.orgCode || client.id || "",
+      clientName: terminal.clientName || terminal.clientDisplayName || client.name || "",
+      terminalId: terminal.id || "",
+      unitId,
+      serialNumber: terminal.serialNumber || "",
+      tid: terminal.tid || "",
+      errorCode: error.code || "VMS",
+      errorStatus: error.status || "error",
+      errorText: error.text || "",
+      lastDetectedAt: now.toISOString(),
+      updatedAt: now.toISOString()
+    });
+
+    record.attempts = Number(record.attempts || 0) + 1;
+    record.resolvedAt = "";
+
+    try {
+      const result = await vendotek.updateUnitConfiguration(unitId, VENDOTEK_UPDATE_CONFIG_COMMAND_TYPES);
+      record.status = "tms_sent";
+      record.sentAt = new Date().toISOString();
+      record.failedAt = "";
+      record.lastError = "";
+      record.vendotekCommandType = result.type;
+      record.vendotekCommandQid = result.qid || "";
+      record.vendotekCommandId = String(extractVendotekCommandId(result.result || ""));
+      record.vendotekTask = result.result || {};
+    } catch (error) {
+      record.status = "failed";
+      record.failedAt = new Date().toISOString();
+      record.lastError = error.message;
+    }
+
+    if (!existing) tasks.push(record);
+    writeDb(db);
+  }
+}
+
 function buildStatusBreakdown(clients, terminals, total) {
   const breakdown = {};
   for (const status of TERMINAL_STATUS_DEFS) {
@@ -1049,6 +1322,7 @@ async function fetchVendotekTerminalAnalytics(db, force = false, filters = {}) {
   const analyticsDb = recordAvailabilitySample(stats) || readDb();
   const analytics = buildTerminalAnalyticsPayload(analyticsDb, loaded.clients, loaded.sync, filters);
   saveDashboardAnalyticsSnapshot(analytics);
+  queueTerminalErrorAutomation(loaded.clients);
   return analytics;
 }
 
@@ -2630,6 +2904,14 @@ function listTasks(db, session) {
     .map(publicTask);
 }
 
+function listNotifications(db, session) {
+  if (session.role !== "admin") return [];
+  return (db.notifications || [])
+    .slice()
+    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+    .slice(0, 20);
+}
+
 function createSupportTask(db, session, body) {
   const title = String(body.title || "").trim();
   const description = String(body.description || "").trim();
@@ -3105,6 +3387,38 @@ async function handleApi(req, res, url) {
         configured: isSupportTaskIntegrationConfigured(),
         url: SUPPORT_TASK_API_URL
       }
+    });
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/notifications") {
+    return sendJson(res, 200, {
+      notifications: listNotifications(db, session).filter(item => !item.readAt)
+    });
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/notifications/read") {
+    if (session.role === "admin") {
+      for (const notification of db.notifications || []) {
+        if (!notification.readAt) notification.readAt = new Date().toISOString();
+      }
+      writeDb(db);
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/terminal-auto-tasks") {
+    if (session.role !== "admin") return sendJson(res, 403, { message: "Нет доступа" });
+    const tasks = [...(db.terminalAutoTasks || [])]
+      .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0));
+    return sendJson(res, 200, {
+      enabled: AUTO_TMS_CONFIG_TASKS_ENABLED,
+      errorCodes: AUTO_TMS_CONFIG_ERROR_CODES,
+      cooldownMs: AUTO_TMS_CONFIG_TASK_COOLDOWN_MS,
+      supportDelayMs: AUTO_TMS_CONFIG_SUPPORT_DELAY_MS,
+      limit: AUTO_TMS_CONFIG_TASK_LIMIT,
+      commandTypes: VENDOTEK_UPDATE_CONFIG_COMMAND_TYPES,
+      running: Boolean(terminalErrorAutomationPromise),
+      tasks
     });
   }
 

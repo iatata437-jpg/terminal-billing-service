@@ -43,6 +43,23 @@ class VendotekClient {
     return this.apiPost(`/api/v1/unit/${encodeURIComponent(unitId)}/command`, command);
   }
 
+  async fetchUnitCommandStatus(unitId, commandId) {
+    await this.ensureAuth();
+    return this.apiGet(`/api/v1/unit/${encodeURIComponent(unitId)}/command/${encodeURIComponent(commandId)}`);
+  }
+
+  async updateUnitConfiguration(unitId) {
+    const task = {
+      type: "update-software",
+      qid: "TMSCFG"
+    };
+    return {
+      type: task.type,
+      qid: task.qid,
+      result: await this.createUnitCommand(unitId, task)
+    };
+  }
+
   async disableUnitPayments(unitId) {
     return this.createUnitCommand(unitId, {
       type: "stop-card-acceptance",

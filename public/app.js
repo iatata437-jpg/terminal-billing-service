@@ -3,6 +3,7 @@ let terminals = [];
 let currentUser = null;
 let qrStatusTimer = null;
 let terminalStatusTimer = null;
+let notificationTimer = null;
 let terminalStatusRefreshInFlight = false;
 let clientTerminalsRefreshInFlight = false;
 let clientTransactionsRefreshInFlight = false;
@@ -130,6 +131,7 @@ async function init() {
 
 function showLogin() {
   stopTerminalStatusPolling();
+  stopNotificationPolling();
   document.querySelector("#loginScreen").classList.remove("hidden");
   document.querySelectorAll(".app-only").forEach(item => item.classList.add("hidden"));
 }
@@ -138,6 +140,7 @@ function showApp() {
   document.querySelector("#loginScreen").classList.add("hidden");
   document.querySelectorAll(".app-only").forEach(item => item.classList.remove("hidden"));
   startTerminalStatusPolling();
+  startNotificationPolling();
 }
 
 async function login(event) {
@@ -167,10 +170,47 @@ async function login(event) {
 async function logout() {
   await requestJson("/api/auth/logout", { method: "POST" });
   stopTerminalStatusPolling();
+  stopNotificationPolling();
   dashboard = null;
   terminals = [];
   currentUser = null;
   showLogin();
+}
+
+function startNotificationPolling() {
+  if (notificationTimer || currentUser?.role !== "admin") return;
+  pollNotifications().catch(() => {});
+  notificationTimer = setInterval(() => {
+    pollNotifications().catch(() => {});
+  }, 20000);
+}
+
+function stopNotificationPolling() {
+  if (!notificationTimer) return;
+  clearInterval(notificationTimer);
+  notificationTimer = null;
+}
+
+async function pollNotifications() {
+  if (currentUser?.role !== "admin") return;
+  const payload = await requestJson("/api/notifications");
+  const notifications = payload.notifications || [];
+  if (!notifications.length) return;
+  notifications.forEach(showNotificationToast);
+  await requestJson("/api/notifications/read", { method: "POST", body: JSON.stringify({}) });
+}
+
+function showNotificationToast(notification) {
+  const stack = document.querySelector("#notificationStack");
+  if (!stack) return;
+  const toast = document.createElement("article");
+  toast.className = "notification-toast";
+  toast.innerHTML = `
+    <strong>${escapeHtml(notification.title || "\u0423\u0432\u0435\u0434\u043e\u043c\u043b\u0435\u043d\u0438\u0435")}</strong>
+    <p>${escapeHtml(notification.message || "")}</p>
+  `;
+  stack.append(toast);
+  setTimeout(() => toast.remove(), 8000);
 }
 
 async function loadData(force = false, fast = false) {

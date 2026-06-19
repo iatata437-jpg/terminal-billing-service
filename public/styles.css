@@ -211,6 +211,47 @@ h1 {
   color: #9a5b00;
 }
 
+.notification-stack {
+  position: fixed;
+  right: 24px;
+  top: 24px;
+  z-index: 1200;
+  display: grid;
+  gap: 10px;
+  width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.notification-toast {
+  background: #ffffff;
+  border: 1px solid #b8d9d5;
+  border-left: 5px solid var(--accent);
+  border-radius: 8px;
+  padding: 14px 16px;
+  box-shadow: 0 18px 40px rgba(17, 24, 39, 0.16);
+  animation: toast-in 180ms ease-out;
+}
+
+.notification-toast strong {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.notification-toast p {
+  color: var(--muted);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .task-layout {
   display: block;
 }
