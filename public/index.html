@@ -38,6 +38,7 @@
       <button class="nav-button active admin-only" data-view="dashboard">Dashboard</button>
       <button class="nav-button" data-view="clients">Клиенты и оплаты</button>
       <button class="nav-button" data-view="tasks">Задачи</button>
+      <button class="nav-button" data-view="knowledge">База знаний</button>
       <button class="nav-button admin-only" data-view="stoppedClients">Снятые клиенты</button>
       <button class="nav-button" data-view="terminals">Статусы терминалов</button>
     </aside>
@@ -207,6 +208,29 @@
             <div id="taskCommentsList" class="task-comments-list"></div>
           </div>
         </dialog>
+      </section>
+
+      <section class="view" id="knowledgeView">
+        <div class="section-head">
+          <div>
+            <h2>База знаний</h2>
+            <p class="section-subtitle">Видео-уроки, инструкции и внутренние материалы по работе с терминалами</p>
+          </div>
+          <div class="section-actions admin-only">
+            <button type="button" id="addKnowledgeFolder">Добавить папку</button>
+          </div>
+        </div>
+
+        <section class="knowledge-hero">
+          <div>
+            <span>Учебный центр</span>
+            <h3>Собирайте уроки в папки и открывайте видео прямо в CRM</h3>
+            <p>Можно загрузить свой видеофайл или вставить ссылку на YouTube, Vimeo или Rutube.</p>
+          </div>
+          <div class="knowledge-hero__stats" id="knowledgeStats"></div>
+        </section>
+
+        <section class="knowledge-grid" id="knowledgeFolders"></section>
       </section>
 
       <section class="view" id="clientsView">
@@ -418,6 +442,76 @@
         </div>
         <div class="document-viewer-footer">
           <button type="button" id="viewerAddDocument">&#1044;&#1086;&#1073;&#1072;&#1074;&#1080;&#1090;&#1100; &#1076;&#1086;&#1082;&#1091;&#1084;&#1077;&#1085;&#1090;</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="knowledgeFolderDialog">
+      <form method="dialog" id="knowledgeFolderForm" class="modal knowledge-modal">
+        <div class="modal-head">
+          <div>
+            <h2>Новая папка</h2>
+            <p>Создайте раздел для уроков, инструкций или обучения сотрудников.</p>
+          </div>
+          <button type="button" class="viewer-close" id="closeKnowledgeFolder" aria-label="Close">&times;</button>
+        </div>
+        <label>
+          Название папки
+          <input id="knowledgeFolderTitle" type="text" placeholder="Например: Обучение кассиров" required />
+        </label>
+        <label>
+          Описание
+          <textarea id="knowledgeFolderDescription" rows="3" placeholder="Кратко опишите, какие уроки будут внутри"></textarea>
+        </label>
+        <label>
+          Цвет папки
+          <input id="knowledgeFolderColor" type="color" value="#1b8377" />
+        </label>
+        <p class="form-message" id="knowledgeFolderMessage"></p>
+        <div class="modal-actions">
+          <button type="button" class="ghost" id="cancelKnowledgeFolder">Отмена</button>
+          <button type="submit">Создать папку</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="knowledgeLessonDialog">
+      <form method="dialog" id="knowledgeLessonForm" class="modal knowledge-modal">
+        <div class="modal-head">
+          <div>
+            <h2>Новый видео-урок</h2>
+            <p id="knowledgeLessonFolderName">Добавьте видео и описание урока.</p>
+          </div>
+          <button type="button" class="viewer-close" id="closeKnowledgeLesson" aria-label="Close">&times;</button>
+        </div>
+        <input id="knowledgeLessonFolderId" type="hidden" />
+        <label>
+          Название урока
+          <input id="knowledgeLessonTitle" type="text" placeholder="Например: Как проверить статус терминала" required />
+        </label>
+        <label>
+          Описание
+          <textarea id="knowledgeLessonDescription" rows="5" placeholder="Коротко опишите, чему учит видео"></textarea>
+        </label>
+        <div class="knowledge-source-grid">
+          <label>
+            Ссылка на видео
+            <input id="knowledgeLessonSourceUrl" type="url" placeholder="YouTube, Vimeo или Rutube" />
+          </label>
+          <label>
+            Длительность
+            <input id="knowledgeLessonDuration" type="text" placeholder="Например: 07:30" />
+          </label>
+        </div>
+        <label class="knowledge-upload">
+          Видео-файл
+          <input id="knowledgeLessonVideo" type="file" accept="video/*" />
+          <span class="field-hint">Можно загрузить MP4/WebM/MOV или оставить только ссылку на внешний источник.</span>
+        </label>
+        <p class="form-message" id="knowledgeLessonMessage"></p>
+        <div class="modal-actions">
+          <button type="button" class="ghost" id="cancelKnowledgeLesson">Отмена</button>
+          <button type="submit">Сохранить урок</button>
         </div>
       </form>
     </dialog>

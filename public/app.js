@@ -8,6 +8,8 @@ let terminalStatusRefreshInFlight = false;
 let clientTerminalsRefreshInFlight = false;
 let clientTransactionsRefreshInFlight = false;
 let tasks = [];
+let knowledgeBase = { folders: [] };
+let activeKnowledgeFolderId = "";
 let clientTransactionsLoadingClientId = null;
 let clientTransactionsRequestSeq = 0;
 let clientReportRequestSeq = 0;
@@ -27,6 +29,7 @@ const appRoutes = {
   dashboardView: "/dashboard",
   clientsView: "/clients",
   tasksView: "/tasks",
+  knowledgeView: "/knowledge",
   stoppedClientsView: "/stopped-clients",
   terminalsView: "/terminals"
 };
@@ -488,6 +491,201 @@ function renderDashboard() {
   renderAvailabilityIntraday();
   renderStatusAnalytics();
   renderTopClientsDashboard();
+}
+
+async function loadKnowledgeBase() {
+  const payload = await requestJson("/api/knowledge");
+  knowledgeBase = payload.knowledgeBase || { folders: [] };
+  renderKnowledgeBase();
+}
+
+function renderKnowledgeBase() {
+  const holder = document.querySelector("#knowledgeFolders");
+  const stats = document.querySelector("#knowledgeStats");
+  if (!holder) return;
+  const folders = knowledgeBase.folders || [];
+  const lessonCount = folders.reduce((sum, folder) => sum + Number(folder.lessonCount || folder.lessons?.length || 0), 0);
+  if (stats) {
+    stats.innerHTML = `
+      <div><strong>${folders.length}</strong><span>папок</span></div>
+      <div><strong>${lessonCount}</strong><span>уроков</span></div>
+    `;
+  }
+
+  if (!folders.length) {
+    holder.innerHTML = `
+      <article class="knowledge-empty">
+        <strong>Пока нет папок</strong>
+        <p>Создайте первую папку и добавьте видео-уроки для команды или клиентов.</p>
+        ${currentUser?.role === "admin" ? `<button type="button" data-open-knowledge-folder>Добавить папку</button>` : ""}
+      </article>
+    `;
+    return;
+  }
+
+  holder.innerHTML = folders.map(folder => `
+    <article class="knowledge-folder" style="--folder-color: ${escapeAttr(folder.color || "#1b8377")}">
+      <div class="knowledge-folder__head">
+        <div>
+          <span class="knowledge-folder__mark"></span>
+          <h3>${escapeHtml(folder.title)}</h3>
+          <p>${escapeHtml(folder.description || "Описание не добавлено")}</p>
+        </div>
+        <strong>${Number(folder.lessonCount || folder.lessons?.length || 0)}</strong>
+      </div>
+      <div class="knowledge-lessons">
+        ${(folder.lessons || []).length ? folder.lessons.map(lesson => renderKnowledgeLesson(folder, lesson)).join("") : `
+          <div class="knowledge-no-lessons">В папке пока нет уроков</div>
+        `}
+      </div>
+      <div class="knowledge-folder__actions">
+        ${currentUser?.role === "admin" ? `
+          <button type="button" data-add-knowledge-lesson="${escapeAttr(folder.id)}">Добавить урок</button>
+          <button type="button" class="ghost" data-delete-knowledge-folder="${escapeAttr(folder.id)}">Удалить папку</button>
+        ` : ""}
+      </div>
+    </article>
+  `).join("");
+}
+
+function renderKnowledgeLesson(folder, lesson) {
+  const source = lesson.embedUrl || lesson.sourceUrl || lesson.videoUrl;
+  const isEmbed = Boolean(lesson.embedUrl);
+  const isUploaded = Boolean(lesson.videoUrl);
+  return `
+    <article class="knowledge-lesson">
+      <div class="knowledge-video">
+        ${isEmbed
+          ? `<iframe src="${escapeAttr(lesson.embedUrl)}" title="${escapeAttr(lesson.title)}" allowfullscreen loading="lazy"></iframe>`
+          : isUploaded
+            ? `<video src="${API_PREFIX}${escapeAttr(lesson.videoUrl)}" controls preload="metadata"></video>`
+            : `<a href="${escapeAttr(source)}" target="_blank" rel="noopener">Открыть видео</a>`}
+      </div>
+      <div class="knowledge-lesson__body">
+        <div>
+          <h4>${escapeHtml(lesson.title)}</h4>
+          ${lesson.duration ? `<span>${escapeHtml(lesson.duration)}</span>` : ""}
+        </div>
+        <p>${escapeHtml(lesson.description || "Описание не добавлено")}</p>
+        <div class="knowledge-lesson__meta">
+          ${lesson.fileName ? `<span>${escapeHtml(shortFileName(lesson.fileName))}</span>` : `<span>Внешний источник</span>`}
+          ${currentUser?.role === "admin" ? `<button type="button" class="link-button" data-delete-knowledge-lesson="${escapeAttr(lesson.id)}">Удалить</button>` : ""}
+        </div>
+      </div>
+    </article>
+  `;
+}
+
+function openKnowledgeFolderDialog() {
+  const form = document.querySelector("#knowledgeFolderForm");
+  form?.reset();
+  document.querySelector("#knowledgeFolderColor").value = "#1b8377";
+  document.querySelector("#knowledgeFolderMessage").textContent = "";
+  const dialog = document.querySelector("#knowledgeFolderDialog");
+  if (typeof dialog?.showModal === "function") dialog.showModal();
+  else dialog?.setAttribute("open", "");
+}
+
+function closeKnowledgeFolderDialog() {
+  const dialog = document.querySelector("#knowledgeFolderDialog");
+  if (typeof dialog?.close === "function") dialog.close();
+  else dialog?.removeAttribute("open");
+}
+
+async function submitKnowledgeFolder(event) {
+  event.preventDefault();
+  const message = document.querySelector("#knowledgeFolderMessage");
+  try {
+    const payload = await requestJson("/api/knowledge/folders", {
+      method: "POST",
+      body: JSON.stringify({
+        title: document.querySelector("#knowledgeFolderTitle").value.trim(),
+        description: document.querySelector("#knowledgeFolderDescription").value.trim(),
+        color: document.querySelector("#knowledgeFolderColor").value
+      })
+    });
+    knowledgeBase = payload.knowledgeBase || knowledgeBase;
+    renderKnowledgeBase();
+    closeKnowledgeFolderDialog();
+  } catch (error) {
+    if (message) message.textContent = error.message;
+  }
+}
+
+function openKnowledgeLessonDialog(folderId) {
+  const folder = (knowledgeBase.folders || []).find(item => item.id === folderId);
+  if (!folder) return;
+  activeKnowledgeFolderId = folderId;
+  const form = document.querySelector("#knowledgeLessonForm");
+  form?.reset();
+  document.querySelector("#knowledgeLessonFolderId").value = folderId;
+  document.querySelector("#knowledgeLessonFolderName").textContent = `Папка: ${folder.title}`;
+  document.querySelector("#knowledgeLessonMessage").textContent = "";
+  const dialog = document.querySelector("#knowledgeLessonDialog");
+  if (typeof dialog?.showModal === "function") dialog.showModal();
+  else dialog?.setAttribute("open", "");
+}
+
+function closeKnowledgeLessonDialog() {
+  activeKnowledgeFolderId = "";
+  const dialog = document.querySelector("#knowledgeLessonDialog");
+  if (typeof dialog?.close === "function") dialog.close();
+  else dialog?.removeAttribute("open");
+}
+
+async function submitKnowledgeLesson(event) {
+  event.preventDefault();
+  const folderId = document.querySelector("#knowledgeLessonFolderId").value || activeKnowledgeFolderId;
+  const sourceUrl = document.querySelector("#knowledgeLessonSourceUrl").value.trim();
+  const files = Array.from(document.querySelector("#knowledgeLessonVideo")?.files || []);
+  const video = files[0];
+  const message = document.querySelector("#knowledgeLessonMessage");
+  if (!sourceUrl && !video) {
+    if (message) message.textContent = "Добавьте ссылку на видео или загрузите файл";
+    return;
+  }
+  const payload = new FormData();
+  payload.set("title", document.querySelector("#knowledgeLessonTitle").value.trim());
+  payload.set("description", document.querySelector("#knowledgeLessonDescription").value.trim());
+  payload.set("sourceUrl", sourceUrl);
+  payload.set("duration", document.querySelector("#knowledgeLessonDuration").value.trim());
+  if (video) payload.append("video", video, video.name);
+
+  const button = event.target.querySelector("button[type='submit']");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Сохраняем...";
+  }
+  try {
+    const response = await requestJson(`/api/knowledge/folders/${encodeURIComponent(folderId)}/lessons`, {
+      method: "POST",
+      body: payload
+    });
+    knowledgeBase = response.knowledgeBase || knowledgeBase;
+    renderKnowledgeBase();
+    closeKnowledgeLessonDialog();
+  } catch (error) {
+    if (message) message.textContent = error.message;
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Сохранить урок";
+    }
+  }
+}
+
+async function deleteKnowledgeFolder(folderId) {
+  if (!confirm("Удалить папку вместе со всеми уроками?")) return;
+  const payload = await requestJson(`/api/knowledge/folders/${encodeURIComponent(folderId)}`, { method: "DELETE" });
+  knowledgeBase = payload.knowledgeBase || { folders: [] };
+  renderKnowledgeBase();
+}
+
+async function deleteKnowledgeLesson(lessonId) {
+  if (!confirm("Удалить этот урок?")) return;
+  const payload = await requestJson(`/api/knowledge/lessons/${encodeURIComponent(lessonId)}`, { method: "DELETE" });
+  knowledgeBase = payload.knowledgeBase || { folders: [] };
+  renderKnowledgeBase();
 }
 
 function renderTaskClientOptions() {
@@ -1408,6 +1606,7 @@ function showView(viewId, options = {}) {
     dashboardView: "Dashboard доступности системы",
     clientsView: "Клиентская база",
     tasksView: "Задачи",
+    knowledgeView: "База знаний",
     stoppedClientsView: "Снятые клиенты",
     terminalsView: "Статусы терминалов",
     clientDetailView: "Карточка клиента"
@@ -1427,6 +1626,12 @@ function showView(viewId, options = {}) {
     loadTasks().catch(error => {
       const table = document.querySelector("#tasksTable");
       if (table) table.innerHTML = `<tr><td colspan="6"><div class="empty-state error">${escapeHtml(error.message)}</div></td></tr>`;
+    });
+  }
+  if (viewId === "knowledgeView") {
+    loadKnowledgeBase().catch(error => {
+      const holder = document.querySelector("#knowledgeFolders");
+      if (holder) holder.innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
     });
   }
 }
@@ -2750,6 +2955,19 @@ document.querySelector("#showTaskCommentForm")?.addEventListener("click", showTa
 document.querySelector("#cancelTaskComment")?.addEventListener("click", () => hideTaskCommentForm(true));
 document.querySelector("#taskCommentForm")?.addEventListener("submit", submitTaskComment);
 document.querySelector("#refreshTasks")?.addEventListener("click", () => loadTasks().catch(error => alert(error.message)));
+document.querySelector("#addKnowledgeFolder")?.addEventListener("click", openKnowledgeFolderDialog);
+document.querySelector("#knowledgeFolderForm")?.addEventListener("submit", submitKnowledgeFolder);
+document.querySelector("#closeKnowledgeFolder")?.addEventListener("click", closeKnowledgeFolderDialog);
+document.querySelector("#cancelKnowledgeFolder")?.addEventListener("click", closeKnowledgeFolderDialog);
+document.querySelector("#knowledgeFolderDialog")?.addEventListener("click", event => {
+  if (event.target.id === "knowledgeFolderDialog") closeKnowledgeFolderDialog();
+});
+document.querySelector("#knowledgeLessonForm")?.addEventListener("submit", submitKnowledgeLesson);
+document.querySelector("#closeKnowledgeLesson")?.addEventListener("click", closeKnowledgeLessonDialog);
+document.querySelector("#cancelKnowledgeLesson")?.addEventListener("click", closeKnowledgeLessonDialog);
+document.querySelector("#knowledgeLessonDialog")?.addEventListener("click", event => {
+  if (event.target.id === "knowledgeLessonDialog") closeKnowledgeLessonDialog();
+});
 document.querySelector("#statusFilter").addEventListener("change", renderTerminals);
 ["#dashboardClientFilter", "#dashboardRegionFilter", "#dashboardStatusFilter"].forEach(selector => {
   document.querySelector(selector)?.addEventListener("change", () => loadData(true));
@@ -2892,6 +3110,29 @@ document.addEventListener("click", event => {
   const taskCommentsButton = event.target.closest("[data-task-comments]");
   if (taskCommentsButton) {
     openTaskComments(taskCommentsButton.dataset.taskComments);
+    return;
+  }
+
+  if (event.target.closest("[data-open-knowledge-folder]")) {
+    openKnowledgeFolderDialog();
+    return;
+  }
+
+  const addKnowledgeLessonButton = event.target.closest("[data-add-knowledge-lesson]");
+  if (addKnowledgeLessonButton) {
+    openKnowledgeLessonDialog(addKnowledgeLessonButton.dataset.addKnowledgeLesson);
+    return;
+  }
+
+  const deleteKnowledgeFolderButton = event.target.closest("[data-delete-knowledge-folder]");
+  if (deleteKnowledgeFolderButton) {
+    deleteKnowledgeFolder(deleteKnowledgeFolderButton.dataset.deleteKnowledgeFolder).catch(error => alert(error.message));
+    return;
+  }
+
+  const deleteKnowledgeLessonButton = event.target.closest("[data-delete-knowledge-lesson]");
+  if (deleteKnowledgeLessonButton) {
+    deleteKnowledgeLesson(deleteKnowledgeLessonButton.dataset.deleteKnowledgeLesson).catch(error => alert(error.message));
     return;
   }
 

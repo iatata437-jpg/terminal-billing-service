@@ -11,6 +11,7 @@ const STATE_KEYS = [
   "terminalPaymentCommands",
   "terminalAutoTasks",
   "notifications",
+  "knowledgeBase",
   "tasks",
   "vendotekTransactions",
   "vendotekTransactionSync",

@@ -18,6 +18,7 @@ const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, "data");
 const DB_PATH = path.join(DATA_DIR, "db.json");
 const SQL_DB_PATH = path.join(DATA_DIR, process.env.SQLITE_DB_FILE || "app.sqlite3");
 const TASK_ATTACHMENTS_DIR = path.join(DATA_DIR, "task-attachments");
+const KNOWLEDGE_VIDEOS_DIR = path.join(DATA_DIR, "knowledge-videos");
 const USE_SQL_DB = process.env.USE_SQL_DB !== "false";
 const CACHE_TTL_MS = Number(process.env.VENDOTEK_CACHE_TTL_MS || 5 * 60 * 1000);
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || process.env.VENDOTEK_EMAIL || "dr.carter84@gmail.com").toLowerCase();
@@ -38,6 +39,7 @@ const APP_TIME_ZONE = process.env.APP_TIME_ZONE || "Asia/Bishkek";
 const AUTO_TMS_CONFIG_TASKS_ENABLED = process.env.AUTO_TMS_CONFIG_TASKS_ENABLED !== "false";
 const AUTO_TMS_CONFIG_TASK_COOLDOWN_MS = Number(process.env.AUTO_TMS_CONFIG_TASK_COOLDOWN_MS || 12 * 60 * 60 * 1000);
 const AUTO_TMS_CONFIG_SUPPORT_DELAY_MS = Number(process.env.AUTO_TMS_CONFIG_SUPPORT_DELAY_MS || 10 * 60 * 1000);
+const AUTO_OKDESK_ESCALATION_ENABLED = process.env.AUTO_OKDESK_ESCALATION_ENABLED === "true";
 const AUTO_TMS_CONFIG_TASK_LIMIT = Number(process.env.AUTO_TMS_CONFIG_TASK_LIMIT || 5);
 const AUTO_TMS_CONFIG_ERROR_CODES = String(process.env.AUTO_TMS_CONFIG_ERROR_CODES || "VMS,VMC")
   .split(",")
@@ -49,6 +51,8 @@ const VENDOTEK_UPDATE_CONFIG_COMMAND_TYPES = String(process.env.VENDOTEK_UPDATE_
   .filter(Boolean);
 const TASK_ATTACHMENT_MAX_BYTES = 75 * 1024 * 1024;
 const TASK_REQUEST_MAX_BYTES = Number(process.env.TASK_REQUEST_MAX_BYTES || 260 * 1024 * 1024);
+const KNOWLEDGE_VIDEO_MAX_BYTES = Number(process.env.KNOWLEDGE_VIDEO_MAX_BYTES || 750 * 1024 * 1024);
+const KNOWLEDGE_REQUEST_MAX_BYTES = Number(process.env.KNOWLEDGE_REQUEST_MAX_BYTES || 780 * 1024 * 1024);
 
 const BILLING_MODES = {
   rental: { label: "Аренда", price: 1200 },
@@ -142,6 +146,8 @@ function normalizeDb(db) {
   db.terminalPaymentCommands ||= [];
   db.terminalAutoTasks ||= [];
   db.notifications ||= [];
+  db.knowledgeBase ||= { folders: [] };
+  db.knowledgeBase.folders ||= [];
   db.tasks ||= [];
   db.vendotekTransactions ||= {};
   db.vendotekTransactionSync ||= {};
@@ -464,6 +470,15 @@ async function collectTaskBody(req) {
   if (!contentType.includes("multipart/form-data")) return collectBody(req);
 
   const rawBody = await collectRawBody(req);
+  const { fields, files } = parseMultipartBuffer(rawBody, contentType);
+  return { ...fields, files };
+}
+
+async function collectKnowledgeLessonBody(req) {
+  const contentType = req.headers["content-type"] || "";
+  if (!contentType.includes("multipart/form-data")) return collectBody(req);
+
+  const rawBody = await collectRawBody(req, KNOWLEDGE_REQUEST_MAX_BYTES);
   const { fields, files } = parseMultipartBuffer(rawBody, contentType);
   return { ...fields, files };
 }
@@ -808,6 +823,7 @@ function isVendotekCommandCompleted(payload = {}) {
 }
 
 function shouldEscalateVmcToSupport(record, detectedItem, nowMs) {
+  if (!AUTO_OKDESK_ESCALATION_ENABLED) return false;
   if (!record || !detectedItem || record.supportTaskId || record.supportTaskLocalId) return false;
   if (String(record.errorCode || "").toUpperCase() !== "VMC") return false;
   if (record.status !== "waiting_after_tms") return false;
@@ -2925,6 +2941,195 @@ function listNotifications(db, session) {
     .slice(0, 20);
 }
 
+function publicKnowledgeLesson(lesson = {}) {
+  return {
+    id: lesson.id,
+    title: lesson.title,
+    description: lesson.description,
+    sourceUrl: lesson.sourceUrl || "",
+    embedUrl: lesson.embedUrl || "",
+    videoUrl: lesson.fileName ? `/api/knowledge/lessons/${encodeURIComponent(lesson.id)}/video` : "",
+    fileName: lesson.fileName || "",
+    mimeType: lesson.mimeType || "",
+    size: Number(lesson.size || 0),
+    duration: lesson.duration || "",
+    createdAt: lesson.createdAt,
+    updatedAt: lesson.updatedAt
+  };
+}
+
+function publicKnowledgeFolder(folder = {}) {
+  const lessons = (folder.lessons || [])
+    .slice()
+    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+    .map(publicKnowledgeLesson);
+  return {
+    id: folder.id,
+    title: folder.title,
+    description: folder.description || "",
+    color: folder.color || "#1b8377",
+    createdAt: folder.createdAt,
+    updatedAt: folder.updatedAt,
+    lessonCount: lessons.length,
+    lessons
+  };
+}
+
+function listKnowledgeBase(db) {
+  return {
+    folders: (db.knowledgeBase?.folders || [])
+      .slice()
+      .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
+      .map(publicKnowledgeFolder)
+  };
+}
+
+function findKnowledgeFolder(db, folderId) {
+  return (db.knowledgeBase?.folders || []).find(folder => folder.id === folderId);
+}
+
+function findKnowledgeLesson(db, lessonId) {
+  for (const folder of db.knowledgeBase?.folders || []) {
+    const lesson = (folder.lessons || []).find(item => item.id === lessonId);
+    if (lesson) return { folder, lesson };
+  }
+  return null;
+}
+
+function createKnowledgeFolder(db, session, body = {}) {
+  if (session.role !== "admin") {
+    const error = new Error("РќРµС‚ РґРѕСЃС‚СѓРїР°");
+    error.statusCode = 403;
+    throw error;
+  }
+  const title = String(body.title || "").trim();
+  if (!title) {
+    const error = new Error("РЈРєР°Р¶РёС‚Рµ РЅР°Р·РІР°РЅРёРµ РїР°РїРєРё");
+    error.statusCode = 400;
+    throw error;
+  }
+  const now = new Date().toISOString();
+  const folder = {
+    id: `kb-folder-${crypto.randomUUID()}`,
+    title,
+    description: String(body.description || "").trim(),
+    color: String(body.color || "#1b8377").trim() || "#1b8377",
+    lessons: [],
+    createdAt: now,
+    updatedAt: now,
+    createdBy: session.email
+  };
+  db.knowledgeBase ||= { folders: [] };
+  db.knowledgeBase.folders ||= [];
+  db.knowledgeBase.folders.push(folder);
+  return folder;
+}
+
+function knowledgeEmbedUrl(sourceUrl = "") {
+  const value = String(sourceUrl || "").trim();
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    const host = url.hostname.replace(/^www\./, "").toLowerCase();
+    if (host === "youtube.com" || host === "m.youtube.com") {
+      const id = url.searchParams.get("v");
+      return id ? `https://www.youtube.com/embed/${encodeURIComponent(id)}` : value;
+    }
+    if (host === "youtu.be") {
+      const id = url.pathname.replace(/^\/+/, "").split("/")[0];
+      return id ? `https://www.youtube.com/embed/${encodeURIComponent(id)}` : value;
+    }
+    if (host === "vimeo.com") {
+      const id = url.pathname.replace(/^\/+/, "").split("/")[0];
+      return id ? `https://player.vimeo.com/video/${encodeURIComponent(id)}` : value;
+    }
+    if (host.endsWith("rutube.ru")) {
+      const match = url.pathname.match(/video\/([a-zA-Z0-9]+)/);
+      return match ? `https://rutube.ru/play/embed/${encodeURIComponent(match[1])}` : value;
+    }
+  } catch {
+    return "";
+  }
+  return value;
+}
+
+function saveKnowledgeVideo(file) {
+  if (!file || !file.buffer?.length) return null;
+  if (!String(file.mimeType || "").startsWith("video/")) {
+    const error = new Error("Р—Р°РіСЂСѓР·РёС‚Рµ РІРёРґРµРѕС„Р°Р№Р»");
+    error.statusCode = 400;
+    throw error;
+  }
+  if (file.buffer.length > KNOWLEDGE_VIDEO_MAX_BYTES) {
+    const error = new Error(`Р’РёРґРµРѕ СЃР»РёС€РєРѕРј Р±РѕР»СЊС€РѕРµ. Р›РёРјРёС‚: ${Math.round(KNOWLEDGE_VIDEO_MAX_BYTES / 1024 / 1024)} РњР‘`);
+    error.statusCode = 400;
+    throw error;
+  }
+  fs.mkdirSync(KNOWLEDGE_VIDEOS_DIR, { recursive: true });
+  const extension = path.extname(file.fileName || "") || ".mp4";
+  const storedName = `${crypto.randomUUID()}${extension}`;
+  const filePath = path.join(KNOWLEDGE_VIDEOS_DIR, storedName);
+  fs.writeFileSync(filePath, file.buffer);
+  return {
+    fileName: file.fileName || storedName,
+    storedName,
+    mimeType: file.mimeType || "video/mp4",
+    size: file.buffer.length
+  };
+}
+
+function createKnowledgeLesson(db, session, folderId, body = {}) {
+  if (session.role !== "admin") {
+    const error = new Error("РќРµС‚ РґРѕСЃС‚СѓРїР°");
+    error.statusCode = 403;
+    throw error;
+  }
+  const folder = findKnowledgeFolder(db, folderId);
+  if (!folder) {
+    const error = new Error("РџР°РїРєР° РЅРµ РЅР°Р№РґРµРЅР°");
+    error.statusCode = 404;
+    throw error;
+  }
+  const title = String(body.title || "").trim();
+  if (!title) {
+    const error = new Error("РЈРєР°Р¶РёС‚Рµ РЅР°Р·РІР°РЅРёРµ СѓСЂРѕРєР°");
+    error.statusCode = 400;
+    throw error;
+  }
+  const sourceUrl = String(body.sourceUrl || "").trim();
+  const videoFile = (body.files || []).find(file => file.fieldName === "video" || String(file.mimeType || "").startsWith("video/"));
+  const savedVideo = videoFile ? saveKnowledgeVideo(videoFile) : null;
+  if (!sourceUrl && !savedVideo) {
+    const error = new Error("Р”РѕР±Р°РІСЊС‚Рµ СЃСЃС‹Р»РєСѓ РЅР° РІРёРґРµРѕ РёР»Рё Р·Р°РіСЂСѓР·РёС‚Рµ С„Р°Р№Р»");
+    error.statusCode = 400;
+    throw error;
+  }
+  const now = new Date().toISOString();
+  const lesson = {
+    id: `kb-lesson-${crypto.randomUUID()}`,
+    title,
+    description: String(body.description || "").trim(),
+    sourceUrl,
+    embedUrl: knowledgeEmbedUrl(sourceUrl),
+    duration: String(body.duration || "").trim(),
+    createdAt: now,
+    updatedAt: now,
+    createdBy: session.email,
+    ...(savedVideo || {})
+  };
+  folder.lessons ||= [];
+  folder.lessons.push(lesson);
+  folder.updatedAt = now;
+  return lesson;
+}
+
+function deleteKnowledgeFile(lesson = {}) {
+  if (!lesson.storedName) return;
+  const filePath = path.resolve(KNOWLEDGE_VIDEOS_DIR, lesson.storedName);
+  if (!filePath.startsWith(path.resolve(KNOWLEDGE_VIDEOS_DIR))) return;
+  fs.rmSync(filePath, { force: true });
+}
+
 function createSupportTask(db, session, body) {
   const title = String(body.title || "").trim();
   const description = String(body.description || "").trim();
@@ -3356,6 +3561,42 @@ async function trySendSupportTask(task) {
   return task;
 }
 
+function sendKnowledgeVideo(req, res, lesson) {
+  if (!lesson?.storedName) return sendJson(res, 404, { message: "Р’РёРґРµРѕ РЅРµ РЅР°Р№РґРµРЅРѕ" });
+  const baseDir = path.resolve(KNOWLEDGE_VIDEOS_DIR);
+  const filePath = path.resolve(baseDir, lesson.storedName);
+  if (!filePath.startsWith(baseDir) || !fs.existsSync(filePath)) {
+    return sendJson(res, 404, { message: "Р’РёРґРµРѕ РЅРµ РЅР°Р№РґРµРЅРѕ" });
+  }
+
+  const stat = fs.statSync(filePath);
+  const range = req.headers.range;
+  const contentType = lesson.mimeType || "video/mp4";
+  if (range) {
+    const match = range.match(/bytes=(\d*)-(\d*)/);
+    const start = match?.[1] ? Number(match[1]) : 0;
+    const end = match?.[2] ? Number(match[2]) : stat.size - 1;
+    if (start >= stat.size || end >= stat.size || start > end) {
+      res.writeHead(416, { "Content-Range": `bytes */${stat.size}` });
+      return res.end();
+    }
+    res.writeHead(206, {
+      "Content-Range": `bytes ${start}-${end}/${stat.size}`,
+      "Accept-Ranges": "bytes",
+      "Content-Length": end - start + 1,
+      "Content-Type": contentType
+    });
+    return fs.createReadStream(filePath, { start, end }).pipe(res);
+  }
+
+  res.writeHead(200, {
+    "Content-Length": stat.size,
+    "Accept-Ranges": "bytes",
+    "Content-Type": contentType
+  });
+  return fs.createReadStream(filePath).pipe(res);
+}
+
 async function handleApi(req, res, url) {
   if (req.method === "POST" && url.pathname === "/api/payments/bepay/webhook") {
     return handleBepayWebhook(req, res);
@@ -3419,6 +3660,67 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ok: true });
   }
 
+  if (req.method === "GET" && url.pathname === "/api/knowledge") {
+    return sendJson(res, 200, { knowledgeBase: listKnowledgeBase(db) });
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/knowledge/folders") {
+    try {
+      const folder = createKnowledgeFolder(db, session, await collectBody(req));
+      writeDb(db);
+      return sendJson(res, 201, {
+        folder: publicKnowledgeFolder(folder),
+        knowledgeBase: listKnowledgeBase(db)
+      });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "POST" && url.pathname.match(/^\/api\/knowledge\/folders\/[^/]+\/lessons\/?$/)) {
+    const folderId = decodeURIComponent(url.pathname.replace("/api/knowledge/folders/", "").replace("/lessons", "").replace(/\/$/, ""));
+    try {
+      const lesson = createKnowledgeLesson(db, session, folderId, await collectKnowledgeLessonBody(req));
+      writeDb(db);
+      return sendJson(res, 201, {
+        lesson: publicKnowledgeLesson(lesson),
+        knowledgeBase: listKnowledgeBase(db)
+      });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  if (req.method === "GET" && url.pathname.match(/^\/api\/knowledge\/lessons\/[^/]+\/video\/?$/)) {
+    const lessonId = decodeURIComponent(url.pathname.replace("/api/knowledge/lessons/", "").replace("/video", "").replace(/\/$/, ""));
+    const found = findKnowledgeLesson(db, lessonId);
+    if (!found) return sendJson(res, 404, { message: "РЈСЂРѕРє РЅРµ РЅР°Р№РґРµРЅ" });
+    return sendKnowledgeVideo(req, res, found.lesson);
+  }
+
+  if (req.method === "DELETE" && url.pathname.match(/^\/api\/knowledge\/lessons\/[^/]+\/?$/)) {
+    if (session.role !== "admin") return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР°" });
+    const lessonId = decodeURIComponent(url.pathname.replace("/api/knowledge/lessons/", "").replace(/\/$/, ""));
+    const found = findKnowledgeLesson(db, lessonId);
+    if (!found) return sendJson(res, 404, { message: "РЈСЂРѕРє РЅРµ РЅР°Р№РґРµРЅ" });
+    deleteKnowledgeFile(found.lesson);
+    found.folder.lessons = (found.folder.lessons || []).filter(lesson => lesson.id !== lessonId);
+    found.folder.updatedAt = new Date().toISOString();
+    writeDb(db);
+    return sendJson(res, 200, { knowledgeBase: listKnowledgeBase(db) });
+  }
+
+  if (req.method === "DELETE" && url.pathname.match(/^\/api\/knowledge\/folders\/[^/]+\/?$/)) {
+    if (session.role !== "admin") return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР°" });
+    const folderId = decodeURIComponent(url.pathname.replace("/api/knowledge/folders/", "").replace(/\/$/, ""));
+    const folder = findKnowledgeFolder(db, folderId);
+    if (!folder) return sendJson(res, 404, { message: "РџР°РїРєР° РЅРµ РЅР°Р№РґРµРЅР°" });
+    for (const lesson of folder.lessons || []) deleteKnowledgeFile(lesson);
+    db.knowledgeBase.folders = (db.knowledgeBase.folders || []).filter(item => item.id !== folderId);
+    writeDb(db);
+    return sendJson(res, 200, { knowledgeBase: listKnowledgeBase(db) });
+  }
+
   if (req.method === "GET" && url.pathname === "/api/terminal-auto-tasks") {
     if (session.role !== "admin") return sendJson(res, 403, { message: "Нет доступа" });
     const tasks = [...(db.terminalAutoTasks || [])]
@@ -3428,6 +3730,7 @@ async function handleApi(req, res, url) {
       errorCodes: AUTO_TMS_CONFIG_ERROR_CODES,
       cooldownMs: AUTO_TMS_CONFIG_TASK_COOLDOWN_MS,
       supportDelayMs: AUTO_TMS_CONFIG_SUPPORT_DELAY_MS,
+      okdeskEscalationEnabled: AUTO_OKDESK_ESCALATION_ENABLED,
       limit: AUTO_TMS_CONFIG_TASK_LIMIT,
       commandTypes: VENDOTEK_UPDATE_CONFIG_COMMAND_TYPES,
       running: Boolean(terminalErrorAutomationPromise),
