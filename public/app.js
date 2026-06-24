@@ -549,7 +549,7 @@ function renderKnowledgeBase() {
 }
 
 function renderKnowledgeLesson(folder, lesson) {
-  const source = lesson.embedUrl || lesson.sourceUrl || lesson.videoUrl;
+  const source = safeExternalUrl(lesson.sourceUrl) || "#";
   const isEmbed = Boolean(lesson.embedUrl);
   const isUploaded = Boolean(lesson.videoUrl);
   return `
@@ -2928,6 +2928,15 @@ function escapeHtml(value) {
 
 function escapeAttr(value) {
   return escapeHtml(value);
+}
+
+function safeExternalUrl(value) {
+  try {
+    const url = new URL(String(value || "").trim());
+    return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : "";
+  } catch {
+    return "";
+  }
 }
 
 document.querySelector("#loginForm").addEventListener("submit", login);

@@ -53,6 +53,10 @@ const TASK_ATTACHMENT_MAX_BYTES = 75 * 1024 * 1024;
 const TASK_REQUEST_MAX_BYTES = Number(process.env.TASK_REQUEST_MAX_BYTES || 260 * 1024 * 1024);
 const KNOWLEDGE_VIDEO_MAX_BYTES = Number(process.env.KNOWLEDGE_VIDEO_MAX_BYTES || 750 * 1024 * 1024);
 const KNOWLEDGE_REQUEST_MAX_BYTES = Number(process.env.KNOWLEDGE_REQUEST_MAX_BYTES || 780 * 1024 * 1024);
+const SPREADSHEET_PREVIEW_MAX_BYTES = Number(process.env.SPREADSHEET_PREVIEW_MAX_BYTES || 5 * 1024 * 1024);
+const SPREADSHEET_PREVIEW_MAX_SHEETS = Number(process.env.SPREADSHEET_PREVIEW_MAX_SHEETS || 5);
+const SPREADSHEET_PREVIEW_MAX_ROWS = Number(process.env.SPREADSHEET_PREVIEW_MAX_ROWS || 100);
+const SPREADSHEET_PREVIEW_MAX_COLUMNS = Number(process.env.SPREADSHEET_PREVIEW_MAX_COLUMNS || 20);
 
 const BILLING_MODES = {
   rental: { label: "Аренда", price: 1200 },
@@ -213,6 +217,34 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+function clampText(value, maxLength = 500) {
+  return String(value ?? "").trim().slice(0, maxLength);
+}
+
+function normalizeHexColor(value, fallback = "#1b8377") {
+  const color = String(value || "").trim();
+  return /^#[0-9a-f]{6}$/i.test(color) ? color : fallback;
+}
+
+function normalizeExternalUrl(value = "") {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+    return url.toString();
+  } catch {
+    return "";
+  }
+}
+
+function isPathInside(parentDir, childPath) {
+  const parent = path.resolve(parentDir);
+  const child = path.resolve(childPath);
+  const relative = path.relative(parent, child);
+  return Boolean(relative) && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
 function getFileExtension(fileName = "") {
   return path.extname(String(fileName).toLowerCase()).replace(".", "");
 }
@@ -292,6 +324,42 @@ function renderPowerPointPreview(buffer) {
   `;
 }
 
+function renderSpreadsheetPreview(buffer) {
+  if (buffer.length > SPREADSHEET_PREVIEW_MAX_BYTES) {
+    return renderTextPreview(
+      `Spreadsheet preview is limited to ${Math.round(SPREADSHEET_PREVIEW_MAX_BYTES / 1024 / 1024)} MB. The file is stored in the terminal card.`,
+      "Spreadsheet preview"
+    );
+  }
+
+  const workbook = XLSX.read(buffer, {
+    type: "buffer",
+    cellFormula: false,
+    cellHTML: false,
+    sheetRows: SPREADSHEET_PREVIEW_MAX_ROWS
+  });
+  const sheets = workbook.SheetNames.slice(0, SPREADSHEET_PREVIEW_MAX_SHEETS).map(name => {
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[name], {
+      header: 1,
+      raw: false,
+      defval: ""
+    }).slice(0, SPREADSHEET_PREVIEW_MAX_ROWS);
+    const htmlRows = rows.map(row => `
+      <tr>
+        ${row.slice(0, SPREADSHEET_PREVIEW_MAX_COLUMNS).map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}
+      </tr>
+    `).join("");
+    return `
+      <section class="generated-sheet">
+        <h3>${escapeHtml(name)}</h3>
+        <table>${htmlRows || "<tr><td>Empty sheet</td></tr>"}</table>
+      </section>
+    `;
+  }).join("");
+
+  return `<section class="generated-preview generated-preview--sheet">${sheets || "<p>No sheets found</p>"}</section>`;
+}
+
 async function buildDocumentPreview(document) {
   if (!document.fileData) {
     return { mode: "html", html: renderTextPreview("У документа нет прикрепленного файла", document.title) };
@@ -315,11 +383,15 @@ async function buildDocumentPreview(document) {
   }
 
   if (["xlsx", "xls", "ods"].includes(extension) || type.includes("spreadsheet") || type.includes("excel")) {
+    return { mode: "html", html: renderSpreadsheetPreview(buffer) };
+  }
+
+  if (false && (["xlsx", "xls", "ods"].includes(extension) || type.includes("spreadsheet") || type.includes("excel"))) {
     const workbook = XLSX.read(buffer, { type: "buffer" });
     const sheets = workbook.SheetNames.map(name => `
       <section class="generated-sheet">
         <h3>${escapeHtml(name)}</h3>
-        ${XLSX.utils.sheet_to_html(workbook.Sheets[name], { id: `sheet-${crypto.randomUUID()}` })}
+        ${renderSpreadsheetPreview(buffer)}
       </section>
     `).join("");
     return { mode: "html", html: `<section class="generated-preview generated-preview--sheet">${sheets || "<p>Таблицы не найдены</p>"}</section>` };
@@ -1963,7 +2035,7 @@ function getOrganizationsForClientUpdate(db, clientId, body) {
 function addTerminalDocument(db, body) {
   const clientId = String(body.clientId || "").trim();
   const terminalId = String(body.terminalId || "").trim();
-  const title = String(body.title || "").trim();
+  const title = clampText(body.title, 120);
   const type = String(body.type || "").trim();
   const note = String(body.note || "").trim();
   const fileName = String(body.fileName || "").trim();
@@ -3002,7 +3074,7 @@ function createKnowledgeFolder(db, session, body = {}) {
     error.statusCode = 403;
     throw error;
   }
-  const title = String(body.title || "").trim();
+  const title = clampText(body.title, 120);
   if (!title) {
     const error = new Error("РЈРєР°Р¶РёС‚Рµ РЅР°Р·РІР°РЅРёРµ РїР°РїРєРё");
     error.statusCode = 400;
@@ -3012,8 +3084,8 @@ function createKnowledgeFolder(db, session, body = {}) {
   const folder = {
     id: `kb-folder-${crypto.randomUUID()}`,
     title,
-    description: String(body.description || "").trim(),
-    color: String(body.color || "#1b8377").trim() || "#1b8377",
+    description: clampText(body.description, 1000),
+    color: normalizeHexColor(body.color),
     lessons: [],
     createdAt: now,
     updatedAt: now,
@@ -3026,31 +3098,31 @@ function createKnowledgeFolder(db, session, body = {}) {
 }
 
 function knowledgeEmbedUrl(sourceUrl = "") {
-  const value = String(sourceUrl || "").trim();
+  const value = normalizeExternalUrl(sourceUrl);
   if (!value) return "";
   try {
     const url = new URL(value);
     const host = url.hostname.replace(/^www\./, "").toLowerCase();
     if (host === "youtube.com" || host === "m.youtube.com") {
       const id = url.searchParams.get("v");
-      return id ? `https://www.youtube.com/embed/${encodeURIComponent(id)}` : value;
+      return id ? `https://www.youtube.com/embed/${encodeURIComponent(id)}` : "";
     }
     if (host === "youtu.be") {
       const id = url.pathname.replace(/^\/+/, "").split("/")[0];
-      return id ? `https://www.youtube.com/embed/${encodeURIComponent(id)}` : value;
+      return id ? `https://www.youtube.com/embed/${encodeURIComponent(id)}` : "";
     }
     if (host === "vimeo.com") {
       const id = url.pathname.replace(/^\/+/, "").split("/")[0];
-      return id ? `https://player.vimeo.com/video/${encodeURIComponent(id)}` : value;
+      return id ? `https://player.vimeo.com/video/${encodeURIComponent(id)}` : "";
     }
     if (host.endsWith("rutube.ru")) {
       const match = url.pathname.match(/video\/([a-zA-Z0-9]+)/);
-      return match ? `https://rutube.ru/play/embed/${encodeURIComponent(match[1])}` : value;
+      return match ? `https://rutube.ru/play/embed/${encodeURIComponent(match[1])}` : "";
     }
   } catch {
     return "";
   }
-  return value;
+  return "";
 }
 
 function saveKnowledgeVideo(file) {
@@ -3066,12 +3138,12 @@ function saveKnowledgeVideo(file) {
     throw error;
   }
   fs.mkdirSync(KNOWLEDGE_VIDEOS_DIR, { recursive: true });
-  const extension = path.extname(file.fileName || "") || ".mp4";
+  const extension = path.extname(file.fileName || "").slice(0, 16) || ".mp4";
   const storedName = `${crypto.randomUUID()}${extension}`;
   const filePath = path.join(KNOWLEDGE_VIDEOS_DIR, storedName);
   fs.writeFileSync(filePath, file.buffer);
   return {
-    fileName: file.fileName || storedName,
+    fileName: clampText(file.fileName || storedName, 180),
     storedName,
     mimeType: file.mimeType || "video/mp4",
     size: file.buffer.length
@@ -3090,13 +3162,18 @@ function createKnowledgeLesson(db, session, folderId, body = {}) {
     error.statusCode = 404;
     throw error;
   }
-  const title = String(body.title || "").trim();
+  const title = clampText(body.title, 160);
   if (!title) {
     const error = new Error("РЈРєР°Р¶РёС‚Рµ РЅР°Р·РІР°РЅРёРµ СѓСЂРѕРєР°");
     error.statusCode = 400;
     throw error;
   }
-  const sourceUrl = String(body.sourceUrl || "").trim();
+  const sourceUrl = normalizeExternalUrl(body.sourceUrl);
+  if (String(body.sourceUrl || "").trim() && !sourceUrl) {
+    const error = new Error("Video URL must be http or https");
+    error.statusCode = 400;
+    throw error;
+  }
   const videoFile = (body.files || []).find(file => file.fieldName === "video" || String(file.mimeType || "").startsWith("video/"));
   const savedVideo = videoFile ? saveKnowledgeVideo(videoFile) : null;
   if (!sourceUrl && !savedVideo) {
@@ -3108,10 +3185,10 @@ function createKnowledgeLesson(db, session, folderId, body = {}) {
   const lesson = {
     id: `kb-lesson-${crypto.randomUUID()}`,
     title,
-    description: String(body.description || "").trim(),
+    description: clampText(body.description, 3000),
     sourceUrl,
     embedUrl: knowledgeEmbedUrl(sourceUrl),
-    duration: String(body.duration || "").trim(),
+    duration: clampText(body.duration, 40),
     createdAt: now,
     updatedAt: now,
     createdBy: session.email,
@@ -3126,7 +3203,7 @@ function createKnowledgeLesson(db, session, folderId, body = {}) {
 function deleteKnowledgeFile(lesson = {}) {
   if (!lesson.storedName) return;
   const filePath = path.resolve(KNOWLEDGE_VIDEOS_DIR, lesson.storedName);
-  if (!filePath.startsWith(path.resolve(KNOWLEDGE_VIDEOS_DIR))) return;
+  if (!isPathInside(KNOWLEDGE_VIDEOS_DIR, filePath)) return;
   fs.rmSync(filePath, { force: true });
 }
 
@@ -3565,7 +3642,7 @@ function sendKnowledgeVideo(req, res, lesson) {
   if (!lesson?.storedName) return sendJson(res, 404, { message: "Р’РёРґРµРѕ РЅРµ РЅР°Р№РґРµРЅРѕ" });
   const baseDir = path.resolve(KNOWLEDGE_VIDEOS_DIR);
   const filePath = path.resolve(baseDir, lesson.storedName);
-  if (!filePath.startsWith(baseDir) || !fs.existsSync(filePath)) {
+  if (!isPathInside(baseDir, filePath) || !fs.existsSync(filePath)) {
     return sendJson(res, 404, { message: "Р’РёРґРµРѕ РЅРµ РЅР°Р№РґРµРЅРѕ" });
   }
 
