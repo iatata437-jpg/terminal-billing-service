@@ -1487,8 +1487,16 @@ async function fetchDashboardAnalyticsFast(db, force = false, filters = {}) {
     }
   }
 
-  refreshDashboardAnalyticsInBackground(filters);
-  return buildCachedTerminalAnalytics(readDb(), filters);
+  const cached = buildCachedTerminalAnalytics(readDb(), filters);
+  if (Number(cached.analytics?.summary?.total || 0) > 0) {
+    refreshDashboardAnalyticsInBackground(filters);
+    return cached;
+  }
+
+  return {
+    analytics: await fetchVendotekTerminalAnalytics(db, true, filters),
+    cached: false
+  };
 }
 
 function analyticsToWorkbook(analytics) {
