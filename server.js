@@ -943,6 +943,17 @@ function buildAutoVmcSupportTask(record, detectedItem) {
   };
 }
 
+function findExistingAutoVmcSupportTask(db, terminalRef) {
+  const ref = String(terminalRef || "").trim();
+  if (!ref) return null;
+  return (db.tasks || []).find(task =>
+    task.source === "auto-vmc"
+    && String(task.terminalRef || "").trim() === ref
+    && task.externalId
+    && task.status === "sent"
+  ) || null;
+}
+
 function addNotification(db, notification) {
   db.notifications ||= [];
   db.notifications.push({
@@ -957,6 +968,21 @@ function addNotification(db, notification) {
 }
 
 async function escalateVmcToSupport(db, record, detectedItem) {
+  const { terminal } = detectedItem;
+  const terminalRef = terminal.serialNumber || terminal.tid || terminal.terminalNumber || terminal.id || record.serialNumber || record.terminalId || "";
+  const existingSupportTask = findExistingAutoVmcSupportTask(db, terminalRef);
+  if (existingSupportTask) {
+    record.supportTaskLocalId = existingSupportTask.id;
+    record.supportTaskId = existingSupportTask.externalId || "";
+    record.supportTaskUrl = existingSupportTask.externalUrl || "";
+    record.supportTaskStatus = existingSupportTask.status;
+    record.supportTaskSentAt = existingSupportTask.sentAt || "";
+    record.supportLastError = "";
+    record.updatedAt = new Date().toISOString();
+    record.status = "support_sent";
+    return existingSupportTask;
+  }
+
   const task = buildAutoVmcSupportTask(record, detectedItem);
   db.tasks.push(task);
   await trySendSupportTask(task);
