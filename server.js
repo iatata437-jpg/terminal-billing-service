@@ -38,9 +38,10 @@ const SUPPORT_TASK_AUTHOR_TYPE = process.env.SUPPORT_TASK_AUTHOR_TYPE || "employ
 const APP_TIME_ZONE = process.env.APP_TIME_ZONE || "Asia/Bishkek";
 const AUTO_TMS_CONFIG_TASKS_ENABLED = process.env.AUTO_TMS_CONFIG_TASKS_ENABLED !== "false";
 const AUTO_TMS_CONFIG_TASK_COOLDOWN_MS = Number(process.env.AUTO_TMS_CONFIG_TASK_COOLDOWN_MS || 12 * 60 * 60 * 1000);
-const AUTO_TMS_CONFIG_SUPPORT_DELAY_MS = Number(process.env.AUTO_TMS_CONFIG_SUPPORT_DELAY_MS || 10 * 60 * 1000);
-const AUTO_OKDESK_ESCALATION_ENABLED = process.env.AUTO_OKDESK_ESCALATION_ENABLED === "true";
+const AUTO_TMS_CONFIG_SUPPORT_DELAY_MS = Number(process.env.AUTO_TMS_CONFIG_SUPPORT_DELAY_MS || 40 * 60 * 1000);
+const AUTO_OKDESK_ESCALATION_ENABLED = process.env.AUTO_OKDESK_ESCALATION_ENABLED !== "false";
 const AUTO_TMS_CONFIG_TASK_LIMIT = Number(process.env.AUTO_TMS_CONFIG_TASK_LIMIT || 5);
+const AUTO_TMS_CONFIG_POLL_MS = Number(process.env.AUTO_TMS_CONFIG_POLL_MS || 60_000);
 const AUTO_TMS_CONFIG_ERROR_CODES = String(process.env.AUTO_TMS_CONFIG_ERROR_CODES || "VMS,VMC")
   .split(",")
   .map(value => value.trim().toUpperCase())
@@ -73,6 +74,7 @@ const vendotekCache = {
   promise: null
 };
 let dashboardAnalyticsRefreshPromise = null;
+let terminalAutomationPollPromise = null;
 const vendotekOrgCache = {
   expiresAt: 0,
   organizations: null,
@@ -877,8 +879,17 @@ function collectVmsConfigErrorTerminals(clients = []) {
 
 function shouldCreateVmsConfigTask(existing, nowMs) {
   if (!existing) return true;
-  if (existing.status === "resolved") return true;
-  return false;
+  if (!["resolved", "failed"].includes(existing.status)) return false;
+  const lastAttemptAt = Date.parse(
+    existing.failedAt
+    || existing.resolvedAt
+    || existing.sentAt
+    || existing.lastDetectedAt
+    || existing.createdAt
+    || ""
+  );
+  if (!Number.isFinite(lastAttemptAt)) return true;
+  return nowMs - lastAttemptAt >= AUTO_TMS_CONFIG_TASK_COOLDOWN_MS;
 }
 
 function extractVendotekCommandId(result = {}) {
@@ -900,8 +911,8 @@ function shouldEscalateVmcToSupport(record, detectedItem, nowMs) {
   if (String(record.errorCode || "").toUpperCase() !== "VMC") return false;
   if (record.status !== "waiting_after_tms") return false;
   if (record.tmsCompletedBy !== "vendotek-command-status") return false;
-  const completedAt = Date.parse(record.tmsCompletedAt || "");
-  return Number.isFinite(completedAt) && nowMs - completedAt >= AUTO_TMS_CONFIG_SUPPORT_DELAY_MS;
+  const observationStartedAt = Date.parse(record.observationStartedAt || record.tmsCompletedAt || "");
+  return Number.isFinite(observationStartedAt) && nowMs - observationStartedAt >= AUTO_TMS_CONFIG_SUPPORT_DELAY_MS;
 }
 
 function buildAutoVmcSupportTask(record, detectedItem) {
@@ -1017,6 +1028,7 @@ async function processTerminalErrorAutomation(clients = []) {
         if (isVendotekCommandCompleted(statusPayload)) {
           task.tmsCompletedAt = task.tmsStatusCheckedAt;
           task.tmsCompletedBy = "vendotek-command-status";
+          task.observationStartedAt = task.observationStartedAt || task.tmsCompletedAt;
           task.status = "waiting_after_tms";
         }
         changed = true;
@@ -1030,6 +1042,7 @@ async function processTerminalErrorAutomation(clients = []) {
 
     if (task.tmsCompletedAt && task.status === "tms_sent") {
       task.status = "waiting_after_tms";
+      task.observationStartedAt = task.observationStartedAt || task.tmsCompletedAt;
       task.updatedAt = new Date().toISOString();
       changed = true;
     }
@@ -1081,6 +1094,7 @@ async function processTerminalErrorAutomation(clients = []) {
     record.resolvedAt = "";
     record.tmsCompletedAt = "";
     record.tmsCompletedBy = "";
+    record.observationStartedAt = "";
     record.tmsCommandStatus = "";
     record.tmsCommandPayload = {};
     record.tmsStatusCheckedAt = "";
@@ -1467,6 +1481,27 @@ function refreshDashboardAnalyticsInBackground(filters = {}) {
       });
   }
   return dashboardAnalyticsRefreshPromise;
+}
+
+function runTerminalAutomationPoll() {
+  if (!AUTO_TMS_CONFIG_TASKS_ENABLED || terminalAutomationPollPromise) return terminalAutomationPollPromise;
+
+  terminalAutomationPollPromise = fetchVendotekTerminalAnalytics(readDb(), true, {})
+    .catch(error => {
+      console.error(`Terminal automation poll failed: ${error.message}`);
+    })
+    .finally(() => {
+      terminalAutomationPollPromise = null;
+    });
+
+  return terminalAutomationPollPromise;
+}
+
+function startTerminalAutomationPolling() {
+  if (!AUTO_TMS_CONFIG_TASKS_ENABLED) return;
+  const intervalMs = Math.max(20_000, AUTO_TMS_CONFIG_POLL_MS);
+  setTimeout(() => runTerminalAutomationPoll(), 10_000).unref();
+  setInterval(() => runTerminalAutomationPoll(), intervalMs).unref();
 }
 
 async function fetchDashboardAnalyticsFast(db, force = false, filters = {}) {
@@ -4354,4 +4389,5 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log(`Terminal billing service: http://localhost:${PORT}`);
   startQrStatusPolling();
+  startTerminalAutomationPolling();
 });
