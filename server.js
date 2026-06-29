@@ -19,6 +19,7 @@ const DB_PATH = path.join(DATA_DIR, "db.json");
 const SQL_DB_PATH = path.join(DATA_DIR, process.env.SQLITE_DB_FILE || "app.sqlite3");
 const TASK_ATTACHMENTS_DIR = path.join(DATA_DIR, "task-attachments");
 const KNOWLEDGE_VIDEOS_DIR = path.join(DATA_DIR, "knowledge-videos");
+const KNOWLEDGE_IMAGES_DIR = path.join(DATA_DIR, "knowledge-images");
 const USE_SQL_DB = process.env.USE_SQL_DB !== "false";
 const CACHE_TTL_MS = Number(process.env.VENDOTEK_CACHE_TTL_MS || 5 * 60 * 1000);
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || process.env.VENDOTEK_EMAIL || "dr.carter84@gmail.com").toLowerCase();
@@ -53,6 +54,7 @@ const VENDOTEK_UPDATE_CONFIG_COMMAND_TYPES = String(process.env.VENDOTEK_UPDATE_
 const TASK_ATTACHMENT_MAX_BYTES = 75 * 1024 * 1024;
 const TASK_REQUEST_MAX_BYTES = Number(process.env.TASK_REQUEST_MAX_BYTES || 260 * 1024 * 1024);
 const KNOWLEDGE_VIDEO_MAX_BYTES = Number(process.env.KNOWLEDGE_VIDEO_MAX_BYTES || 750 * 1024 * 1024);
+const KNOWLEDGE_IMAGE_MAX_BYTES = Number(process.env.KNOWLEDGE_IMAGE_MAX_BYTES || 20 * 1024 * 1024);
 const KNOWLEDGE_REQUEST_MAX_BYTES = Number(process.env.KNOWLEDGE_REQUEST_MAX_BYTES || 780 * 1024 * 1024);
 const SPREADSHEET_PREVIEW_MAX_BYTES = Number(process.env.SPREADSHEET_PREVIEW_MAX_BYTES || 5 * 1024 * 1024);
 const SPREADSHEET_PREVIEW_MAX_SHEETS = Number(process.env.SPREADSHEET_PREVIEW_MAX_SHEETS || 5);
@@ -3083,6 +3085,13 @@ function listNotifications(db, session) {
 }
 
 function publicKnowledgeLesson(lesson = {}) {
+  const images = (lesson.images || []).map(image => ({
+    id: image.id,
+    fileName: image.fileName || "",
+    mimeType: image.mimeType || "",
+    size: Number(image.size || 0),
+    url: `/api/knowledge/lessons/${encodeURIComponent(lesson.id)}/images/${encodeURIComponent(image.id)}`
+  }));
   return {
     id: lesson.id,
     title: lesson.title,
@@ -3093,6 +3102,7 @@ function publicKnowledgeLesson(lesson = {}) {
     fileName: lesson.fileName || "",
     mimeType: lesson.mimeType || "",
     size: Number(lesson.size || 0),
+    images,
     duration: lesson.duration || "",
     createdAt: lesson.createdAt,
     updatedAt: lesson.updatedAt
@@ -3219,6 +3229,32 @@ function saveKnowledgeVideo(file) {
   };
 }
 
+function saveKnowledgeImage(file) {
+  if (!file || !file.buffer?.length) return null;
+  if (!String(file.mimeType || "").startsWith("image/")) {
+    const error = new Error("Загрузите файл изображения");
+    error.statusCode = 400;
+    throw error;
+  }
+  if (file.buffer.length > KNOWLEDGE_IMAGE_MAX_BYTES) {
+    const error = new Error(`Изображение слишком большое. Лимит: ${Math.round(KNOWLEDGE_IMAGE_MAX_BYTES / 1024 / 1024)} МБ`);
+    error.statusCode = 400;
+    throw error;
+  }
+  fs.mkdirSync(KNOWLEDGE_IMAGES_DIR, { recursive: true });
+  const extension = path.extname(file.fileName || "").slice(0, 16) || ".jpg";
+  const storedName = `${crypto.randomUUID()}${extension}`;
+  const filePath = path.join(KNOWLEDGE_IMAGES_DIR, storedName);
+  fs.writeFileSync(filePath, file.buffer);
+  return {
+    id: `kb-image-${crypto.randomUUID()}`,
+    fileName: clampText(file.fileName || storedName, 180),
+    storedName,
+    mimeType: file.mimeType || "image/jpeg",
+    size: file.buffer.length
+  };
+}
+
 function createKnowledgeLesson(db, session, folderId, body = {}) {
   if (session.role !== "admin") {
     const error = new Error("РќРµС‚ РґРѕСЃС‚СѓРїР°");
@@ -3245,11 +3281,10 @@ function createKnowledgeLesson(db, session, folderId, body = {}) {
   }
   const videoFile = (body.files || []).find(file => file.fieldName === "video" || String(file.mimeType || "").startsWith("video/"));
   const savedVideo = videoFile ? saveKnowledgeVideo(videoFile) : null;
-  if (!sourceUrl && !savedVideo) {
-    const error = new Error("Р”РѕР±Р°РІСЊС‚Рµ СЃСЃС‹Р»РєСѓ РЅР° РІРёРґРµРѕ РёР»Рё Р·Р°РіСЂСѓР·РёС‚Рµ С„Р°Р№Р»");
-    error.statusCode = 400;
-    throw error;
-  }
+  const images = (body.files || [])
+    .filter(file => file.fieldName === "images" || file.fieldName === "photos" || String(file.mimeType || "").startsWith("image/"))
+    .map(saveKnowledgeImage)
+    .filter(Boolean);
   const now = new Date().toISOString();
   const lesson = {
     id: `kb-lesson-${crypto.randomUUID()}`,
@@ -3261,6 +3296,7 @@ function createKnowledgeLesson(db, session, folderId, body = {}) {
     createdAt: now,
     updatedAt: now,
     createdBy: session.email,
+    images,
     ...(savedVideo || {})
   };
   folder.lessons ||= [];
@@ -3270,10 +3306,15 @@ function createKnowledgeLesson(db, session, folderId, body = {}) {
 }
 
 function deleteKnowledgeFile(lesson = {}) {
-  if (!lesson.storedName) return;
-  const filePath = path.resolve(KNOWLEDGE_VIDEOS_DIR, lesson.storedName);
-  if (!isPathInside(KNOWLEDGE_VIDEOS_DIR, filePath)) return;
-  fs.rmSync(filePath, { force: true });
+  if (lesson.storedName) {
+    const filePath = path.resolve(KNOWLEDGE_VIDEOS_DIR, lesson.storedName);
+    if (isPathInside(KNOWLEDGE_VIDEOS_DIR, filePath)) fs.rmSync(filePath, { force: true });
+  }
+  for (const image of lesson.images || []) {
+    if (!image?.storedName) continue;
+    const imagePath = path.resolve(KNOWLEDGE_IMAGES_DIR, image.storedName);
+    if (isPathInside(KNOWLEDGE_IMAGES_DIR, imagePath)) fs.rmSync(imagePath, { force: true });
+  }
 }
 
 function createSupportTask(db, session, body) {
@@ -3743,6 +3784,23 @@ function sendKnowledgeVideo(req, res, lesson) {
   return fs.createReadStream(filePath).pipe(res);
 }
 
+function sendKnowledgeImage(req, res, lesson, imageId) {
+  const image = (lesson?.images || []).find(item => item.id === imageId);
+  if (!image?.storedName) return sendJson(res, 404, { message: "Изображение не найдено" });
+  const baseDir = path.resolve(KNOWLEDGE_IMAGES_DIR);
+  const filePath = path.resolve(baseDir, image.storedName);
+  if (!isPathInside(baseDir, filePath) || !fs.existsSync(filePath)) {
+    return sendJson(res, 404, { message: "Изображение не найдено" });
+  }
+  const stat = fs.statSync(filePath);
+  res.writeHead(200, {
+    "Content-Length": stat.size,
+    "Content-Type": image.mimeType || "image/jpeg",
+    "Cache-Control": "private, max-age=3600"
+  });
+  return fs.createReadStream(filePath).pipe(res);
+}
+
 async function handleApi(req, res, url) {
   if (req.method === "POST" && url.pathname === "/api/payments/bepay/webhook") {
     return handleBepayWebhook(req, res);
@@ -3842,6 +3900,13 @@ async function handleApi(req, res, url) {
     const found = findKnowledgeLesson(db, lessonId);
     if (!found) return sendJson(res, 404, { message: "РЈСЂРѕРє РЅРµ РЅР°Р№РґРµРЅ" });
     return sendKnowledgeVideo(req, res, found.lesson);
+  }
+
+  if (req.method === "GET" && url.pathname.match(/^\/api\/knowledge\/lessons\/[^/]+\/images\/[^/]+\/?$/)) {
+    const [, lessonIdPart = "", imageIdPart = ""] = url.pathname.match(/^\/api\/knowledge\/lessons\/([^/]+)\/images\/([^/]+)\/?$/) || [];
+    const found = findKnowledgeLesson(db, decodeURIComponent(lessonIdPart));
+    if (!found) return sendJson(res, 404, { message: "РЈСЂРѕРє РЅРµ РЅР°Р№РґРµРЅ" });
+    return sendKnowledgeImage(req, res, found.lesson, decodeURIComponent(imageIdPart));
   }
 
   if (req.method === "DELETE" && url.pathname.match(/^\/api\/knowledge\/lessons\/[^/]+\/?$/)) {

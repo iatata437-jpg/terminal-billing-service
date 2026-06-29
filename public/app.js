@@ -552,14 +552,20 @@ function renderKnowledgeLesson(folder, lesson) {
   const source = safeExternalUrl(lesson.sourceUrl) || "#";
   const isEmbed = Boolean(lesson.embedUrl);
   const isUploaded = Boolean(lesson.videoUrl);
+  const images = Array.isArray(lesson.images) ? lesson.images : [];
+  const hasMedia = isEmbed || isUploaded || source !== "#" || images.length > 0;
   return `
     <article class="knowledge-lesson">
-      <div class="knowledge-video">
+      <div class="knowledge-video ${hasMedia ? "" : "knowledge-video--empty"}">
         ${isEmbed
           ? `<iframe src="${escapeAttr(lesson.embedUrl)}" title="${escapeAttr(lesson.title)}" allowfullscreen loading="lazy"></iframe>`
           : isUploaded
             ? `<video src="${API_PREFIX}${escapeAttr(lesson.videoUrl)}" controls preload="metadata"></video>`
-            : `<a href="${escapeAttr(source)}" target="_blank" rel="noopener">Открыть видео</a>`}
+            : source !== "#"
+              ? `<a href="${escapeAttr(source)}" target="_blank" rel="noopener">Открыть видео</a>`
+              : images[0]
+                ? `<img src="${API_PREFIX}${escapeAttr(images[0].url)}" alt="${escapeAttr(images[0].fileName || lesson.title)}" loading="lazy" />`
+                : `<span>Текстовый урок</span>`}
       </div>
       <div class="knowledge-lesson__body">
         <div>
@@ -567,8 +573,17 @@ function renderKnowledgeLesson(folder, lesson) {
           ${lesson.duration ? `<span>${escapeHtml(lesson.duration)}</span>` : ""}
         </div>
         <p>${escapeHtml(lesson.description || "Описание не добавлено")}</p>
+        ${images.length ? `
+          <div class="knowledge-image-strip">
+            ${images.map(image => `
+              <a href="${API_PREFIX}${escapeAttr(image.url)}" target="_blank" rel="noopener" title="${escapeAttr(image.fileName || "")}">
+                <img src="${API_PREFIX}${escapeAttr(image.url)}" alt="${escapeAttr(image.fileName || lesson.title)}" loading="lazy" />
+              </a>
+            `).join("")}
+          </div>
+        ` : ""}
         <div class="knowledge-lesson__meta">
-          ${lesson.fileName ? `<span>${escapeHtml(shortFileName(lesson.fileName))}</span>` : `<span>Внешний источник</span>`}
+          ${lesson.fileName ? `<span>${escapeHtml(shortFileName(lesson.fileName))}</span>` : source !== "#" ? `<span>Внешний источник</span>` : `<span>${images.length ? `${images.length} фото` : "Без видео"}</span>`}
           ${currentUser?.role === "admin" ? `<button type="button" class="link-button" data-delete-knowledge-lesson="${escapeAttr(lesson.id)}">Удалить</button>` : ""}
         </div>
       </div>
@@ -639,17 +654,15 @@ async function submitKnowledgeLesson(event) {
   const sourceUrl = document.querySelector("#knowledgeLessonSourceUrl").value.trim();
   const files = Array.from(document.querySelector("#knowledgeLessonVideo")?.files || []);
   const video = files[0];
+  const images = Array.from(document.querySelector("#knowledgeLessonImages")?.files || []);
   const message = document.querySelector("#knowledgeLessonMessage");
-  if (!sourceUrl && !video) {
-    if (message) message.textContent = "Добавьте ссылку на видео или загрузите файл";
-    return;
-  }
   const payload = new FormData();
   payload.set("title", document.querySelector("#knowledgeLessonTitle").value.trim());
   payload.set("description", document.querySelector("#knowledgeLessonDescription").value.trim());
   payload.set("sourceUrl", sourceUrl);
   payload.set("duration", document.querySelector("#knowledgeLessonDuration").value.trim());
   if (video) payload.append("video", video, video.name);
+  for (const image of images) payload.append("images", image, image.name);
 
   const button = event.target.querySelector("button[type='submit']");
   if (button) {

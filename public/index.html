@@ -479,8 +479,8 @@
       <form method="dialog" id="knowledgeLessonForm" class="modal knowledge-modal">
         <div class="modal-head">
           <div>
-            <h2>Новый видео-урок</h2>
-            <p id="knowledgeLessonFolderName">Добавьте видео и описание урока.</p>
+            <h2>Новый урок</h2>
+            <p id="knowledgeLessonFolderName">Добавьте описание, ссылку, видео или фото при необходимости.</p>
           </div>
           <button type="button" class="viewer-close" id="closeKnowledgeLesson" aria-label="Close">&times;</button>
         </div>
@@ -504,9 +504,14 @@
           </label>
         </div>
         <label class="knowledge-upload">
-          Видео-файл
+          Видео-файл <span class="optional-label">необязательно</span>
           <input id="knowledgeLessonVideo" type="file" accept="video/*" />
-          <span class="field-hint">Можно загрузить MP4/WebM/MOV или оставить только ссылку на внешний источник.</span>
+          <span class="field-hint">Можно оставить пустым и сохранить урок только с текстом.</span>
+        </label>
+        <label class="knowledge-upload">
+          Фотографии <span class="optional-label">необязательно</span>
+          <input id="knowledgeLessonImages" type="file" accept="image/*" multiple />
+          <span class="field-hint">Можно добавить скриншоты или фотографии к уроку. До 20 МБ на одно изображение.</span>
         </label>
         <p class="form-message" id="knowledgeLessonMessage"></p>
         <div class="modal-actions">

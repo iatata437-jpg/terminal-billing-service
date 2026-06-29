@@ -3159,10 +3159,17 @@ dialog {
   border-radius: 8px;
   padding: 0;
   width: min(460px, calc(100vw - 28px));
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 28px);
+  overflow: hidden;
 }
 
 #terminalTransactionsDialog {
   width: min(1120px, calc(100vw - 28px));
+}
+
+#knowledgeLessonDialog {
+  width: min(860px, calc(100vw - 28px));
 }
 
 dialog::backdrop {
@@ -3173,6 +3180,9 @@ dialog::backdrop {
   padding: 22px;
   display: grid;
   gap: 14px;
+  max-height: calc(100vh - 28px);
+  overflow: auto;
+  box-sizing: border-box;
 }
 
 .modal-head {
@@ -3549,18 +3559,29 @@ label textarea {
 }
 
 .knowledge-video video,
-.knowledge-video iframe {
+.knowledge-video iframe,
+.knowledge-video img {
   display: block;
   width: 100%;
   height: 100%;
   min-height: 150px;
   border: 0;
+  object-fit: cover;
 }
 
-.knowledge-video a {
+.knowledge-video a,
+.knowledge-video span {
   color: #fff;
   font-weight: 800;
   text-decoration: none;
+}
+
+.knowledge-video--empty {
+  background: #eef4fa;
+}
+
+.knowledge-video--empty span {
+  color: #5f6d85;
 }
 
 .knowledge-lesson__body {
@@ -3599,6 +3620,28 @@ label textarea {
   border-top: 1px solid #e3ebf3;
 }
 
+.knowledge-image-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.knowledge-image-strip a {
+  width: 74px;
+  height: 58px;
+  overflow: hidden;
+  border: 1px solid #d9e4ef;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.knowledge-image-strip img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
 .knowledge-no-lessons,
 .knowledge-empty {
   padding: 24px;
@@ -3627,7 +3670,20 @@ label textarea {
 }
 
 .knowledge-modal {
-  width: min(720px, calc(100vw - 32px));
+  width: min(820px, calc(100vw - 32px));
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.knowledge-modal label,
+.knowledge-modal input,
+.knowledge-modal textarea {
+  min-width: 0;
+}
+
+.knowledge-modal textarea {
+  min-height: 150px;
+  resize: vertical;
 }
 
 .knowledge-source-grid {
@@ -3639,6 +3695,11 @@ label textarea {
 .knowledge-upload input[type="file"] {
   padding: 14px;
   background: #f8fbfd;
+}
+
+.optional-label {
+  color: #7b8aa0;
+  font-weight: 700;
 }
 
 @media (max-width: 900px) {
