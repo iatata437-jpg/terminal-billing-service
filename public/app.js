@@ -10,6 +10,8 @@ let clientTransactionsRefreshInFlight = false;
 let tasks = [];
 let knowledgeBase = { folders: [] };
 let activeKnowledgeFolderId = "";
+let activeKnowledgeFolderViewId = "";
+let activeKnowledgeLessonViewId = "";
 let clientTransactionsLoadingClientId = null;
 let clientTransactionsRequestSeq = 0;
 let clientReportRequestSeq = 0;
@@ -512,6 +514,17 @@ function renderKnowledgeBase() {
     `;
   }
 
+  const activeFolder = activeKnowledgeFolderViewId ? findKnowledgeFolderById(activeKnowledgeFolderViewId) : null;
+  const activeLesson = activeKnowledgeLessonViewId ? findKnowledgeLessonById(activeKnowledgeLessonViewId) : null;
+  if (activeLesson) {
+    holder.innerHTML = renderKnowledgeLessonPage(activeLesson.folder, activeLesson.lesson);
+    return;
+  }
+  if (activeFolder) {
+    holder.innerHTML = renderKnowledgeFolderPage(activeFolder);
+    return;
+  }
+
   if (!folders.length) {
     holder.innerHTML = `
       <article class="knowledge-empty">
@@ -524,20 +537,15 @@ function renderKnowledgeBase() {
   }
 
   holder.innerHTML = folders.map(folder => `
-    <article class="knowledge-folder" style="--folder-color: ${escapeAttr(folder.color || "#1b8377")}">
-      <div class="knowledge-folder__head">
+    <article class="knowledge-folder knowledge-folder--row" style="--folder-color: ${escapeAttr(folder.color || "#1b8377")}">
+      <button type="button" class="knowledge-folder__open" data-open-knowledge-folder-view="${escapeAttr(folder.id)}">
         <div>
           <span class="knowledge-folder__mark"></span>
           <h3>${escapeHtml(folder.title)}</h3>
           <p>${escapeHtml(folder.description || "Описание не добавлено")}</p>
         </div>
-        <strong>${Number(folder.lessonCount || folder.lessons?.length || 0)}</strong>
-      </div>
-      <div class="knowledge-lessons">
-        ${(folder.lessons || []).length ? folder.lessons.map(lesson => renderKnowledgeLesson(folder, lesson)).join("") : `
-          <div class="knowledge-no-lessons">В папке пока нет уроков</div>
-        `}
-      </div>
+        <span class="knowledge-folder__count">${Number(folder.lessonCount || folder.lessons?.length || 0)} урок(ов)</span>
+      </button>
       <div class="knowledge-folder__actions">
         ${currentUser?.role === "admin" ? `
           <button type="button" data-add-knowledge-lesson="${escapeAttr(folder.id)}">Добавить урок</button>
@@ -546,6 +554,40 @@ function renderKnowledgeBase() {
       </div>
     </article>
   `).join("");
+}
+
+function findKnowledgeFolderById(folderId) {
+  return (knowledgeBase.folders || []).find(folder => folder.id === folderId) || null;
+}
+
+function findKnowledgeLessonById(lessonId) {
+  for (const folder of knowledgeBase.folders || []) {
+    const lesson = (folder.lessons || []).find(item => item.id === lessonId);
+    if (lesson) return { folder, lesson };
+  }
+  return null;
+}
+
+function renderKnowledgeFolderPage(folder) {
+  const lessons = folder.lessons || [];
+  return `
+    <section class="knowledge-panel" style="--folder-color: ${escapeAttr(folder.color || "#1b8377")}">
+      <div class="knowledge-panel__head">
+        <button type="button" class="ghost" data-knowledge-back="folders">Назад к папкам</button>
+        <div>
+          <span class="knowledge-folder__mark"></span>
+          <h3>${escapeHtml(folder.title)}</h3>
+          <p>${escapeHtml(folder.description || "Описание не добавлено")}</p>
+        </div>
+        ${currentUser?.role === "admin" ? `<button type="button" data-add-knowledge-lesson="${escapeAttr(folder.id)}">Добавить урок</button>` : ""}
+      </div>
+      <div class="knowledge-lesson-list">
+        ${lessons.length ? lessons.map(lesson => renderKnowledgeLesson(folder, lesson)).join("") : `
+          <div class="knowledge-no-lessons">В папке пока нет уроков</div>
+        `}
+      </div>
+    </section>
+  `;
 }
 
 function renderKnowledgeLesson(folder, lesson) {
@@ -558,11 +600,11 @@ function renderKnowledgeLesson(folder, lesson) {
     <article class="knowledge-lesson">
       <div class="knowledge-video ${hasMedia ? "" : "knowledge-video--empty"}">
         ${isEmbed
-          ? `<iframe src="${escapeAttr(lesson.embedUrl)}" title="${escapeAttr(lesson.title)}" allowfullscreen loading="lazy"></iframe>`
+          ? `<span>Видео-урок</span>`
           : isUploaded
-            ? `<video src="${API_PREFIX}${escapeAttr(lesson.videoUrl)}" controls preload="metadata"></video>`
+            ? `<span>Видео-файл</span>`
             : source !== "#"
-              ? `<a href="${escapeAttr(source)}" target="_blank" rel="noopener">Открыть видео</a>`
+              ? `<span>Внешнее видео</span>`
               : images[0]
                 ? `<img src="${API_PREFIX}${escapeAttr(images[0].url)}" alt="${escapeAttr(images[0].fileName || lesson.title)}" loading="lazy" />`
                 : `<span>Текстовый урок</span>`}
@@ -584,11 +626,55 @@ function renderKnowledgeLesson(folder, lesson) {
         ` : ""}
         <div class="knowledge-lesson__meta">
           ${lesson.fileName ? `<span>${escapeHtml(shortFileName(lesson.fileName))}</span>` : source !== "#" ? `<span>Внешний источник</span>` : `<span>${images.length ? `${images.length} фото` : "Без видео"}</span>`}
+          <button type="button" class="link-button" data-open-knowledge-lesson="${escapeAttr(lesson.id)}">Открыть урок</button>
           ${currentUser?.role === "admin" ? `<button type="button" class="link-button" data-delete-knowledge-lesson="${escapeAttr(lesson.id)}">Удалить</button>` : ""}
         </div>
       </div>
     </article>
   `;
+}
+
+function renderKnowledgeLessonPage(folder, lesson) {
+  const source = safeExternalUrl(lesson.sourceUrl) || "#";
+  const images = Array.isArray(lesson.images) ? lesson.images : [];
+  const media = lesson.embedUrl
+    ? `<iframe src="${escapeAttr(lesson.embedUrl)}" title="${escapeAttr(lesson.title)}" allowfullscreen loading="lazy"></iframe>`
+    : lesson.videoUrl
+      ? `<video src="${API_PREFIX}${escapeAttr(lesson.videoUrl)}" controls preload="metadata"></video>`
+      : source !== "#"
+        ? `<a class="knowledge-external-video" href="${escapeAttr(source)}" target="_blank" rel="noopener">Открыть видео во внешнем источнике</a>`
+        : "";
+  return `
+    <section class="knowledge-panel knowledge-reader" style="--folder-color: ${escapeAttr(folder.color || "#1b8377")}">
+      <div class="knowledge-panel__head">
+        <button type="button" class="ghost" data-knowledge-back="folder">Назад к урокам</button>
+        <div>
+          <span class="knowledge-folder__mark"></span>
+          <p class="knowledge-reader__folder">${escapeHtml(folder.title)}</p>
+          <h3>${escapeHtml(lesson.title)}</h3>
+          ${lesson.duration ? `<p>${escapeHtml(lesson.duration)}</p>` : ""}
+        </div>
+      </div>
+      ${media ? `<div class="knowledge-reader__media">${media}</div>` : ""}
+      <div class="knowledge-reader__text">${formatKnowledgeText(lesson.description || "Описание не добавлено")}</div>
+      ${images.length ? `
+        <div class="knowledge-reader__images">
+          ${images.map(image => `
+            <a href="${API_PREFIX}${escapeAttr(image.url)}" target="_blank" rel="noopener">
+              <img src="${API_PREFIX}${escapeAttr(image.url)}" alt="${escapeAttr(image.fileName || lesson.title)}" loading="lazy" />
+            </a>
+          `).join("")}
+        </div>
+      ` : ""}
+    </section>
+  `;
+}
+
+function formatKnowledgeText(value = "") {
+  return escapeHtml(value)
+    .split(/\n{2,}/)
+    .map(part => `<p>${part.replace(/\n/g, "<br>")}</p>`)
+    .join("");
 }
 
 function openKnowledgeFolderDialog() {
@@ -675,6 +761,8 @@ async function submitKnowledgeLesson(event) {
       body: payload
     });
     knowledgeBase = response.knowledgeBase || knowledgeBase;
+    activeKnowledgeFolderViewId = folderId;
+    activeKnowledgeLessonViewId = "";
     renderKnowledgeBase();
     closeKnowledgeLessonDialog();
   } catch (error) {
@@ -691,6 +779,10 @@ async function deleteKnowledgeFolder(folderId) {
   if (!confirm("Удалить папку вместе со всеми уроками?")) return;
   const payload = await requestJson(`/api/knowledge/folders/${encodeURIComponent(folderId)}`, { method: "DELETE" });
   knowledgeBase = payload.knowledgeBase || { folders: [] };
+  if (activeKnowledgeFolderViewId === folderId) {
+    activeKnowledgeFolderViewId = "";
+    activeKnowledgeLessonViewId = "";
+  }
   renderKnowledgeBase();
 }
 
@@ -698,6 +790,7 @@ async function deleteKnowledgeLesson(lessonId) {
   if (!confirm("Удалить этот урок?")) return;
   const payload = await requestJson(`/api/knowledge/lessons/${encodeURIComponent(lessonId)}`, { method: "DELETE" });
   knowledgeBase = payload.knowledgeBase || { folders: [] };
+  if (activeKnowledgeLessonViewId === lessonId) activeKnowledgeLessonViewId = "";
   renderKnowledgeBase();
 }
 
@@ -3137,6 +3230,37 @@ document.addEventListener("click", event => {
 
   if (event.target.closest("[data-open-knowledge-folder]")) {
     openKnowledgeFolderDialog();
+    return;
+  }
+
+  const openKnowledgeFolderButton = event.target.closest("[data-open-knowledge-folder-view]");
+  if (openKnowledgeFolderButton) {
+    activeKnowledgeFolderViewId = openKnowledgeFolderButton.dataset.openKnowledgeFolderView;
+    activeKnowledgeLessonViewId = "";
+    renderKnowledgeBase();
+    return;
+  }
+
+  const openKnowledgeLessonButton = event.target.closest("[data-open-knowledge-lesson]");
+  if (openKnowledgeLessonButton) {
+    const found = findKnowledgeLessonById(openKnowledgeLessonButton.dataset.openKnowledgeLesson);
+    if (found) {
+      activeKnowledgeFolderViewId = found.folder.id;
+      activeKnowledgeLessonViewId = found.lesson.id;
+      renderKnowledgeBase();
+    }
+    return;
+  }
+
+  const knowledgeBackButton = event.target.closest("[data-knowledge-back]");
+  if (knowledgeBackButton) {
+    if (knowledgeBackButton.dataset.knowledgeBack === "folder") {
+      activeKnowledgeLessonViewId = "";
+    } else {
+      activeKnowledgeLessonViewId = "";
+      activeKnowledgeFolderViewId = "";
+    }
+    renderKnowledgeBase();
     return;
   }
 
