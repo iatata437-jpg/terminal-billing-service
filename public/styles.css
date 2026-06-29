@@ -3181,7 +3181,8 @@ dialog::backdrop {
   display: grid;
   gap: 14px;
   max-height: calc(100vh - 28px);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   box-sizing: border-box;
 }
 
@@ -3675,10 +3676,17 @@ label textarea {
   overflow-x: hidden;
 }
 
+.knowledge-modal,
+.knowledge-modal * {
+  box-sizing: border-box;
+}
+
 .knowledge-modal label,
 .knowledge-modal input,
-.knowledge-modal textarea {
+.knowledge-modal textarea,
+.knowledge-modal .field-hint {
   min-width: 0;
+  max-width: 100%;
 }
 
 .knowledge-modal textarea {
@@ -3695,6 +3703,13 @@ label textarea {
 .knowledge-upload input[type="file"] {
   padding: 14px;
   background: #f8fbfd;
+  overflow: hidden;
+}
+
+.knowledge-upload .field-hint {
+  display: block;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
 }
 
 .optional-label {
