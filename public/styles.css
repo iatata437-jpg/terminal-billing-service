@@ -3169,7 +3169,7 @@ dialog {
 }
 
 #knowledgeLessonDialog {
-  width: min(860px, calc(100vw - 28px));
+  width: min(1120px, calc(100vw - 28px));
 }
 
 dialog::backdrop {
@@ -3671,8 +3671,8 @@ label textarea {
 }
 
 .knowledge-modal {
-  width: min(820px, calc(100vw - 32px));
-  max-width: 100%;
+  width: 100%;
+  max-width: none;
   overflow-x: hidden;
 }
 
