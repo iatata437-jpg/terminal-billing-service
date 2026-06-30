@@ -135,9 +135,14 @@ function readDb() {
   return normalizeDb(JSON.parse(fs.readFileSync(DB_PATH, "utf8").replace(/^\uFEFF/, "")));
 }
 
-function writeDb(db) {
+function writeDb(db, options = {}) {
   if (USE_SQL_DB) {
-    getSqlStore().writeDb(db);
+    const store = getSqlStore();
+    if (options.immediate) {
+      store.flushSync(db);
+      return;
+    }
+    store.writeDb(db);
     return;
   }
 
@@ -4132,18 +4137,19 @@ async function handleApi(req, res, url) {
     }
 
     const client = ensureLocalClient(db, body.clientId, body.clientName);
+    const period = body.period || getPeriod();
     const payment = {
       id: `pay-${crypto.randomUUID()}`,
-      period: body.period || getPeriod(),
+      period,
       amount,
       method: body.method || "cash",
       paidAt: new Date().toISOString(),
       note: body.note || ""
     };
     client.payments.push(payment);
-    writeDb(db);
+    writeDb(db, { immediate: true });
 
-    return sendJson(res, 201, { payment });
+    return sendJson(res, 201, { payment, client: clientSummary(client, period) });
   }
 
   if (req.method === "POST" && url.pathname === "/api/clients") {
@@ -4153,7 +4159,7 @@ async function handleApi(req, res, url) {
     try {
       const organizations = await fetchVendotekOrganizations(false);
       const client = saveLinkedClient(db, body, organizations);
-      writeDb(db);
+      writeDb(db, { immediate: true });
       return sendJson(res, 201, { client });
     } catch (error) {
       return sendJson(res, 400, { message: error.message });
@@ -4195,7 +4201,7 @@ async function handleApi(req, res, url) {
       return sendJson(res, 404, { message: "Клиент не найден" });
     }
 
-    writeDb(db);
+    writeDb(db, { immediate: true });
     return sendJson(res, 200, {
       client: clientSummary({
         ...client,
@@ -4213,7 +4219,7 @@ async function handleApi(req, res, url) {
     if (!deleted) {
       return sendJson(res, 404, { message: "Клиент не найден" });
     }
-    writeDb(db);
+    writeDb(db, { immediate: true });
     return sendJson(res, 200, { ok: true, clientId });
   }
 
@@ -4361,7 +4367,7 @@ async function handleApi(req, res, url) {
     try {
       const mode = setClientBillingMode(db, clientId, body.mode);
       ensureLocalClient(db, clientId, body.clientName).billingMode = mode;
-      writeDb(db);
+      writeDb(db, { immediate: true });
       return sendJson(res, 200, { clientId, mode, rate: BILLING_MODES[mode].price });
     } catch (error) {
       return sendJson(res, 400, { message: error.message });
@@ -4404,7 +4410,7 @@ async function handleApi(req, res, url) {
       db.terminalCustomRates[billingKey] = customRate;
     }
     const rate = customRate || BILLING_MODES[mode].price;
-    writeDb(db);
+    writeDb(db, { immediate: true });
     return sendJson(res, 200, {
       clientId,
       terminalId,

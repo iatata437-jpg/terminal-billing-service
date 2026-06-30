@@ -2518,14 +2518,18 @@ async function submitPayment(event) {
       method: "POST",
       body: JSON.stringify(payload)
     });
-    applyLocalPayment(payload.clientId, response.payment || {
-      id: `local-${Date.now()}`,
-      period: payload.period,
-      amount,
-      method: payload.method,
-      paidAt: new Date().toISOString(),
-      note: payload.note
-    });
+    if (response.client) {
+      applyLocalClientSummary(response.client, payload.clientId);
+    } else {
+      applyLocalPayment(payload.clientId, response.payment || {
+        id: `local-${Date.now()}`,
+        period: payload.period,
+        amount,
+        method: payload.method,
+        paidAt: new Date().toISOString(),
+        note: payload.note
+      });
+    }
 
     document.querySelector("#paymentDialog").close();
   } catch (error) {
