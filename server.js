@@ -135,7 +135,36 @@ function readDb() {
   return normalizeDb(JSON.parse(fs.readFileSync(DB_PATH, "utf8").replace(/^\uFEFF/, "")));
 }
 
+function trimTerminalBillingToClientCounts(db) {
+  if (!db?.clients?.length) return db;
+
+  for (const client of db.clients) {
+    const clientId = String(client.id || "");
+    if (!clientId) continue;
+    if (client.terminalCount === undefined || client.terminalCount === null) continue;
+
+    const limit = Math.max(0, Number(client.terminalCount || 0));
+    const entries = Object.keys(db.terminalBillingModes || {})
+      .filter(key => key.startsWith(`${clientId}::`));
+
+    for (const key of entries.slice(limit)) {
+      delete db.terminalBillingModes[key];
+      delete db.terminalCustomRates[key];
+    }
+
+    for (const key of Object.keys(db.terminalCustomRates || {})) {
+      if (key.startsWith(`${clientId}::`) && !db.terminalBillingModes?.[key]) {
+        delete db.terminalCustomRates[key];
+      }
+    }
+  }
+
+  return db;
+}
+
 function writeDb(db, options = {}) {
+  trimTerminalBillingToClientCounts(db);
+
   if (USE_SQL_DB) {
     const store = getSqlStore();
     if (options.immediate) {
@@ -1693,18 +1722,10 @@ function buildLocalClients(db, session) {
     : localClients.filter(client => canManageClient(session, client.id) || canManageClient(session, client.tms));
 
   return visibleClients.map(client => {
-    const terminalBillingEntries = Object.entries(db.terminalBillingModes || {})
-      .filter(([key]) => key.startsWith(`${client.id}::`))
-      .map(([key, mode]) => {
-        const billingMode = BILLING_MODES[mode] ? mode : DEFAULT_BILLING_MODE;
-        const customRate = Number(db.terminalCustomRates?.[key]);
-        return {
-          mode: billingMode,
-          rate: customRate > 0 ? customRate : BILLING_MODES[billingMode].price
-        };
-      });
+    const storedTerminalCount = Number(client.terminalCount || 0);
+    const terminalBillingEntries = getClientTerminalBillingEntries(db, client.id, storedTerminalCount);
     const knownRequiredAmount = terminalBillingEntries.reduce((sum, entry) => sum + entry.rate, 0);
-    const unknownTerminalCount = Math.max(0, Number(client.terminalCount || 0) - terminalBillingEntries.length);
+    const unknownTerminalCount = Math.max(0, storedTerminalCount - terminalBillingEntries.length);
     return {
     id: client.id,
     name: client.name || client.id,
@@ -1719,7 +1740,7 @@ function buildLocalClients(db, session) {
     contact: client.contact || "",
     city: client.city || "",
     terminals: [],
-    terminalCount: Number(client.terminalCount || 0),
+    terminalCount: storedTerminalCount,
     serviceStopped: Boolean(client.serviceStopped),
     serviceStoppedAt: client.serviceStoppedAt || "",
     requiredAmount: knownRequiredAmount + unknownTerminalCount * BILLING_MODES[DEFAULT_BILLING_MODE].price,
@@ -1736,6 +1757,51 @@ function getTerminalDocumentKey(clientId, terminalId) {
 
 function getTerminalBillingKey(clientId, terminalId) {
   return `${clientId}::${terminalId}`;
+}
+
+function getClientTerminalBillingEntries(db, clientId, limit = Infinity) {
+  const entries = Object.entries(db.terminalBillingModes || {})
+    .filter(([key]) => key.startsWith(`${clientId}::`))
+    .map(([key, mode]) => {
+      const billingMode = BILLING_MODES[mode] ? mode : DEFAULT_BILLING_MODE;
+      const customRate = Number(db.terminalCustomRates?.[key]);
+      return {
+        key,
+        mode: billingMode,
+        rate: customRate > 0 ? customRate : BILLING_MODES[billingMode].price
+      };
+    });
+
+  return Number.isFinite(limit) ? entries.slice(0, Math.max(0, limit)) : entries;
+}
+
+function pruneTerminalBillingForClient(db, clientId, terminals = []) {
+  const visibleIds = new Set(
+    terminals
+      .flatMap(terminal => [terminal.id, terminal.unitId, terminal.serialNumber, terminal.tid])
+      .filter(Boolean)
+      .map(String)
+  );
+  let changed = false;
+
+  for (const key of Object.keys(db.terminalBillingModes || {})) {
+    if (!key.startsWith(`${clientId}::`)) continue;
+    const terminalId = key.slice(`${clientId}::`.length);
+    if (visibleIds.has(terminalId)) continue;
+    delete db.terminalBillingModes[key];
+    delete db.terminalCustomRates[key];
+    changed = true;
+  }
+
+  for (const key of Object.keys(db.terminalCustomRates || {})) {
+    if (!key.startsWith(`${clientId}::`)) continue;
+    const terminalId = key.slice(`${clientId}::`.length);
+    if (visibleIds.has(terminalId)) continue;
+    delete db.terminalCustomRates[key];
+    changed = true;
+  }
+
+  return changed;
 }
 
 function getTerminalBillingMode(db, clientId, terminalId) {
@@ -1791,6 +1857,7 @@ async function enrichLocalClientWithVisibleTerminals(db, client, force = false) 
     const terminals = (vendotekClient?.terminals || [])
       .map(terminal => applyTerminalBilling(db, client.id, terminal))
       .filter(isClientVisibleTerminal);
+    pruneTerminalBillingForClient(db, client.id, terminals);
 
     return {
       ...client,
@@ -2192,6 +2259,7 @@ async function loadClientTerminalsFromVendotek(db, session, clientId, options = 
     }))
     .filter(isClientVisibleTerminal);
 
+  pruneTerminalBillingForClient(db, localClient.id, terminals);
   localClient.terminalCount = terminals.length;
   localClient.city = vendotekClient?.city || localClient.city || "";
   localClient.vendotekName = vendotekClient?.name || localClient.vendotekName || tms;
