@@ -30,6 +30,7 @@ const CLIENT_TERMINAL_VISIBLE_DAYS = 14;
 const API_PREFIX = window.location.pathname.startsWith("/terminal/") ? "/terminal" : "";
 const appRoutes = {
   dashboardView: "/dashboard",
+  tariffDashboardView: "/tariffs-dashboard",
   clientsView: "/clients",
   tasksView: "/tasks",
   knowledgeView: "/knowledge",
@@ -62,6 +63,9 @@ const modeLabels = {
   rental: "Аренда",
   service: "Обслуживание"
 };
+
+const tariffColors = ["#3b82f6", "#22c55e", "#facc15", "#f97316", "#8b5cf6", "#14b8a6", "#ef4444"];
+const tariffPlanAverage = 500;
 
 const formatMoney = value => `${Number(value || 0).toLocaleString("ru-RU")} сом`;
 const formatDate = value => new Date(value).toLocaleString("ru-RU", {
@@ -325,6 +329,7 @@ function renderClientTables() {
 
 function renderDashboardViews() {
   renderDashboard();
+  renderTariffDashboard();
   renderClientTables();
 }
 
@@ -512,6 +517,634 @@ function renderDashboard() {
   renderAvailabilityIntraday();
   renderStatusAnalytics();
   renderTopClientsDashboard();
+}
+
+function getTariffLabel(mode, rate, isCustom = false) {
+  const safeRate = Number(rate || 0);
+  if (!safeRate) return "Без тарифа";
+  if (isCustom) return `Своя сумма ${formatMoney(safeRate)}`;
+  return modeLabels[mode] || `Тариф ${formatMoney(safeRate)}`;
+}
+
+function getTariffRows() {
+  const rows = [];
+  (dashboard?.clients || [])
+    .filter(client => !client.serviceStopped)
+    .forEach(client => {
+      const terminals = client.terminals || [];
+      if (terminals.length) {
+        terminals.forEach(terminal => {
+          const rate = Number(terminal.rate || terminal.customRate || 0);
+          const mode = terminal.billingMode || (rate === Number(dashboard.rates?.service?.price) ? "service" : "rental");
+          const isCustom = Boolean(terminal.customRate);
+          const label = getTariffLabel(mode, rate, isCustom);
+          rows.push({
+            key: rate > 0 ? `${mode}-${rate}-${isCustom ? "custom" : "base"}` : "none",
+            mode,
+            label,
+            clientId: client.id,
+            clientName: client.name,
+            region: client.city || terminal.city || "Адрес не указан",
+            terminalName: terminal.unitId || terminal.id || terminal.serialNumber || "Терминал",
+            serialNumber: terminal.serialNumber || terminal.tid || terminal.id || "",
+            rate,
+            amount: rate,
+            count: 1,
+            assigned: rate > 0
+          });
+        });
+        return;
+      }
+
+      const rentalCount = Number(client.rentalTerminals || 0);
+      const serviceCount = Number(client.serviceTerminals || 0);
+      const terminalCount = Number(client.terminalCount || 0);
+      const rentalRate = Number(dashboard.rates?.rental?.price || 1200);
+      const serviceRate = Number(dashboard.rates?.service?.price || 450);
+      if (rentalCount) {
+        rows.push({
+          key: `rental-${rentalRate}-base`,
+          mode: "rental",
+          label: "Аренда",
+          clientId: client.id,
+          clientName: client.name,
+          region: client.city || "Адрес не указан",
+          terminalName: `${rentalCount} терминал(ов)`,
+          serialNumber: "",
+          rate: rentalRate,
+          amount: rentalRate * rentalCount,
+          count: rentalCount,
+          assigned: true
+        });
+      }
+      if (serviceCount) {
+        rows.push({
+          key: `service-${serviceRate}-base`,
+          mode: "service",
+          label: "Обслуживание",
+          clientId: client.id,
+          clientName: client.name,
+          region: client.city || "Адрес не указан",
+          terminalName: `${serviceCount} терминал(ов)`,
+          serialNumber: "",
+          rate: serviceRate,
+          amount: serviceRate * serviceCount,
+          count: serviceCount,
+          assigned: true
+        });
+      }
+      const withoutTariff = Math.max(0, terminalCount - rentalCount - serviceCount);
+      if (withoutTariff) {
+        rows.push({
+          key: "none",
+          mode: "none",
+          label: "Без тарифа",
+          clientId: client.id,
+          clientName: client.name,
+          region: client.city || "Адрес не указан",
+          terminalName: `${withoutTariff} терминал(ов)`,
+          serialNumber: "",
+          rate: 0,
+          amount: 0,
+          count: withoutTariff,
+          assigned: false
+        });
+      }
+    });
+  return rows;
+}
+
+function getFilteredTariffRows() {
+  const selectedClient = document.querySelector("#tariffClientFilter")?.value || "";
+  const selectedPlan = document.querySelector("#tariffPlanFilter")?.value || "";
+  const selectedCost = document.querySelector("#tariffCostFilter")?.value || "";
+  return getTariffRows().filter(row => {
+    if (selectedClient && row.clientId !== selectedClient) return false;
+    if (selectedPlan && row.key !== selectedPlan) return false;
+    if (selectedCost && getTariffCostRange(row.rate).key !== selectedCost) return false;
+    return true;
+  });
+}
+
+function getTariffRowsForFilterOptions() {
+  const selectedClient = document.querySelector("#tariffClientFilter")?.value || "";
+  const selectedCost = document.querySelector("#tariffCostFilter")?.value || "";
+  return getTariffRows().filter(row => {
+    if (selectedClient && row.clientId !== selectedClient) return false;
+    if (selectedCost && getTariffCostRange(row.rate).key !== selectedCost) return false;
+    return true;
+  });
+}
+
+function groupTariffRows(rows) {
+  const map = new Map();
+  rows.forEach(row => {
+    if (!map.has(row.key)) {
+      map.set(row.key, { key: row.key, label: row.label, mode: row.mode, rate: row.rate, count: 0, amount: 0, rows: [] });
+    }
+    const item = map.get(row.key);
+    item.count += Number(row.count || 0);
+    item.amount += Number(row.amount || 0);
+    item.rows.push(row);
+  });
+  return [...map.values()].sort((a, b) => b.count - a.count);
+}
+
+function getTariffCostRange(rate) {
+  const value = Number(rate || 0);
+  if (!value) return { key: "none", label: "Без тарифа" };
+  if (value < 300) return { key: "lt300", label: "До 300 сом" };
+  if (value < 400) return { key: "300-400", label: "300 - 400 сом" };
+  if (value < 500) return { key: "400-500", label: "400 - 500 сом" };
+  if (value < 600) return { key: "500-600", label: "500 - 600 сом" };
+  return { key: "gt600", label: "Более 600 сом" };
+}
+
+function getTariffColor(index) {
+  return tariffColors[index % tariffColors.length];
+}
+
+function renderTariffDashboard() {
+  const view = document.querySelector("#tariffDashboardView");
+  if (!view || !dashboard) return;
+  const rows = getFilteredTariffRows();
+  const groups = groupTariffRows(rows);
+  const period = getTariffPeriodSettings();
+  const totalTerminals = rows.reduce((sum, row) => sum + Number(row.count || 0), 0);
+  const assignedTerminals = rows.filter(row => row.assigned).reduce((sum, row) => sum + Number(row.count || 0), 0);
+  const noTariff = Math.max(0, totalTerminals - assignedTerminals);
+  const monthlyAmount = rows.reduce((sum, row) => sum + Number(row.amount || 0), 0);
+  const periodAmount = Math.round(monthlyAmount * period.multiplier);
+  const actualAverage = totalTerminals ? Math.round(monthlyAmount / totalTerminals) : 0;
+  const deviation = actualAverage - tariffPlanAverage;
+  const deviationPercent = tariffPlanAverage ? Math.round((deviation / tariffPlanAverage) * 1000) / 10 : 0;
+
+  renderTariffFilterOptions(groupTariffRows(getTariffRowsForFilterOptions()));
+  document.querySelector("#tariffKpis").innerHTML = `
+    ${renderTariffKpi("Всего тарифов", groups.filter(group => group.count > 0).length, "тарифных плана")}
+    ${renderTariffKpi("Всего терминалов", totalTerminals, "100% от выборки")}
+    ${renderTariffKpi("Назначено тарифов", assignedTerminals, `${percentOf(assignedTerminals, totalTerminals)}% от сети`, "ok")}
+    ${renderTariffKpi("Без тарифа", noTariff, `${percentOf(noTariff, totalTerminals)}% от сети`, noTariff ? "warning" : "ok")}
+    ${renderTariffKpi(`Изменений ${period.shortLabel}`, getTariffChangesForPeriod(period).length, "история изменений")}
+    ${renderTariffKpi(`Начислено ${period.shortLabel}`, formatMoney(periodAmount), "по текущим тарифам", "ok")}
+    ${renderTariffKpi("Средняя стоимость", formatMoney(actualAverage), `План: ${formatMoney(tariffPlanAverage)}`, deviation >= 0 ? "ok" : "warning")}
+    ${renderTariffKpi("Отклонение", `${deviation >= 0 ? "+" : ""}${formatMoney(deviation)}`, `${deviationPercent >= 0 ? "+" : ""}${deviationPercent}% к плану`, deviation >= 0 ? "ok" : "danger")}
+  `;
+  renderTariffDistribution(groups, totalTerminals);
+  renderTariffCharges(groups, periodAmount, period);
+  renderTariffAverage(rows, totalTerminals);
+  renderTariffDynamics(groups, period);
+  renderTariffCostRanges(rows, totalTerminals);
+  renderTariffChangeBars(period);
+  renderTariffTopClients(rows, totalTerminals, period);
+  renderTariffRecentChanges(period);
+  renderTariffDocuments();
+}
+
+function getTariffPeriodSettings() {
+  const value = document.querySelector("#tariffPeriodFilter")?.value || "30d";
+  const settings = {
+    "7d": { value, days: 7, multiplier: 7 / 30, points: 7, shortLabel: "за 7 дней", title: "Последние 7 дней" },
+    "30d": { value, days: 30, multiplier: 1, points: 30, shortLabel: "за 30 дней", title: "Последние 30 дней" },
+    "12m": { value, days: 365, multiplier: 12, points: 12, shortLabel: "за 12 месяцев", title: "Последние 12 месяцев" }
+  };
+  return settings[value] || settings["30d"];
+}
+
+function renderTariffKpi(title, value, subtitle, tone = "") {
+  return `
+    <article class="tariff-kpi ${tone ? `tariff-kpi--${tone}` : ""}">
+      <span>${escapeHtml(title)}</span>
+      <strong>${escapeHtml(value)}</strong>
+      <small>${escapeHtml(subtitle)}</small>
+    </article>
+  `;
+}
+
+function renderTariffFilterOptions(groups) {
+  const clientSelect = document.querySelector("#tariffClientFilter");
+  const planSelect = document.querySelector("#tariffPlanFilter");
+  const costSelect = document.querySelector("#tariffCostFilter");
+  if (!clientSelect || !planSelect || !costSelect) return;
+  const selectedClient = clientSelect.value;
+  const selectedPlan = planSelect.value;
+  const selectedCost = costSelect.value;
+  const clients = (dashboard.clients || []).filter(client => !client.serviceStopped);
+  clientSelect.innerHTML = `<option value="">Все клиенты</option>${clients.map(client => `
+    <option value="${escapeAttr(client.id)}">${escapeHtml(client.name)}${client.tms ? ` (${escapeHtml(client.tms)})` : ""}</option>
+  `).join("")}`;
+  planSelect.innerHTML = `<option value="">Все тарифы</option>${groups.map(group => `
+    <option value="${escapeAttr(group.key)}">${escapeHtml(group.label)} (${group.count})</option>
+  `).join("")}`;
+  const ranges = [
+    { key: "lt300", label: "До 300 сом" },
+    { key: "300-400", label: "300 - 400 сом" },
+    { key: "400-500", label: "400 - 500 сом" },
+    { key: "500-600", label: "500 - 600 сом" },
+    { key: "gt600", label: "Более 600 сом" },
+    { key: "none", label: "Без тарифа" }
+  ];
+  costSelect.innerHTML = `<option value="">Все стоимости</option>${ranges.map(range => `
+    <option value="${escapeAttr(range.key)}">${escapeHtml(range.label)}</option>
+  `).join("")}`;
+  clientSelect.value = selectedClient;
+  planSelect.value = selectedPlan;
+  costSelect.value = selectedCost;
+  syncTariffCustomSelects();
+}
+
+function syncTariffCustomSelects() {
+  [
+    "#tariffClientFilter",
+    "#tariffPlanFilter",
+    "#tariffCostFilter",
+    "#tariffPeriodFilter"
+  ].forEach(selector => syncCustomSelect(document.querySelector(selector)));
+}
+
+function percentOf(value, total) {
+  return total ? Math.round((Number(value || 0) / Number(total || 0)) * 1000) / 10 : 0;
+}
+
+function renderTariffDonut(segments, center, subtext = "") {
+  let start = 0;
+  const total = segments.reduce((sum, segment) => sum + Number(segment.value || 0), 0);
+  const gradient = segments
+    .filter(segment => segment.value > 0)
+    .map(segment => {
+      const size = total ? (segment.value / total) * 100 : 0;
+      const part = `${segment.color} ${start.toFixed(2)}% ${(start + size).toFixed(2)}%`;
+      start += size;
+      return part;
+    }).join(", ");
+  return `
+    <div class="tariff-donut" style="background: conic-gradient(${gradient || "#e5edf4 0 100%"});">
+      <div>
+        <strong>${escapeHtml(center)}</strong>
+        ${subtext ? `<span>${escapeHtml(subtext)}</span>` : ""}
+      </div>
+    </div>
+  `;
+}
+
+function renderTariffLegend(segments, total, mode = "count") {
+  return `
+    <div class="tariff-legend">
+      ${segments.map(segment => `
+        <button type="button" data-tariff-list="${escapeAttr(segment.key)}">
+          <i style="background:${escapeAttr(segment.color)}"></i>
+          <span>${escapeHtml(segment.label)}</span>
+          <strong>${mode === "money" ? formatMoney(segment.value) : segment.value}</strong>
+          <em>${percentOf(segment.value, total)}%</em>
+        </button>
+      `).join("") || `<p class="empty-state">Нет данных</p>`}
+    </div>
+  `;
+}
+
+function renderTariffDistribution(groups, total) {
+  const segments = groups.map((group, index) => ({ ...group, value: group.count, color: getTariffColor(index) }));
+  const panel = document.querySelector("#tariffDistributionPanel");
+  if (!panel) return;
+  panel.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div><h3>Распределение терминалов по тарифам</h3><p>Количество терминалов в каждом тарифном плане</p></div>
+    </div>
+    <div class="tariff-chart-layout">
+      ${renderTariffDonut(segments, total, "терминала")}
+      ${renderTariffLegend(segments, total)}
+    </div>
+  `;
+}
+
+function renderTariffCharges(groups, totalAmount, period = getTariffPeriodSettings()) {
+  const segments = groups.map((group, index) => ({
+    ...group,
+    value: Math.round(group.amount * period.multiplier),
+    color: getTariffColor(index)
+  }));
+  const panel = document.querySelector("#tariffChargesPanel");
+  if (!panel) return;
+  panel.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div><h3>Начисления по тарифам</h3><p>Доля тарифов в сумме ${period.shortLabel}</p></div>
+    </div>
+    <div class="tariff-chart-layout">
+      ${renderTariffDonut(segments, formatMoney(totalAmount))}
+      ${renderTariffLegend(segments, totalAmount, "money")}
+    </div>
+  `;
+}
+
+function renderTariffAverage(rows, total) {
+  const below = rows.filter(row => row.rate > 0 && row.rate < tariffPlanAverage).reduce((sum, row) => sum + row.count, 0);
+  const above = rows.filter(row => row.rate >= tariffPlanAverage).reduce((sum, row) => sum + row.count, 0);
+  const segments = [
+    { key: "below-average", label: "Ниже плановой", value: below, color: "#3b82f6" },
+    { key: "above-average", label: "Выше плановой", value: above, color: "#22c55e" }
+  ];
+  const panel = document.querySelector("#tariffAveragePanel");
+  if (!panel) return;
+  panel.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div><h3>Терминалы выше/ниже средней стоимости</h3><p>Плановая средняя: ${formatMoney(tariffPlanAverage)}</p></div>
+    </div>
+    <div class="tariff-chart-layout">
+      ${renderTariffDonut(segments, total, "терминала")}
+      ${renderTariffLegend(segments, total)}
+    </div>
+  `;
+}
+
+function renderTariffDynamics(groups, period = getTariffPeriodSettings()) {
+  const panel = document.querySelector("#tariffDynamicsPanel");
+  if (!panel) return;
+  const pointsCount = period.value === "12m" ? 12 : Math.min(period.points, 14);
+  const days = Array.from({ length: pointsCount }, (_, index) => {
+    const date = new Date();
+    if (period.value === "12m") {
+      date.setMonth(date.getMonth() - (pointsCount - 1 - index));
+      return { label: date.toLocaleDateString("ru-RU", { month: "short" }) };
+    }
+    date.setDate(date.getDate() - (pointsCount - 1 - index));
+    return { label: date.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }) };
+  });
+  const topGroups = groups.slice(0, 3);
+  panel.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div><h3>Динамика количества терминалов по тарифам</h3><p>${period.title}</p></div>
+    </div>
+    <div class="tariff-line-chart">
+      <svg viewBox="0 0 620 260" role="img" aria-label="Динамика тарифов">
+        <g class="line-grid">
+          <line x1="20" y1="30" x2="600" y2="30"></line>
+          <line x1="20" y1="95" x2="600" y2="95"></line>
+          <line x1="20" y1="160" x2="600" y2="160"></line>
+          <line x1="20" y1="225" x2="600" y2="225"></line>
+        </g>
+        ${topGroups.map((group, groupIndex) => {
+          const max = Math.max(1, ...topGroups.map(item => item.count));
+          const y = 225 - (group.count / max) * 185 - groupIndex * 4;
+          const step = days.length > 1 ? 580 / (days.length - 1) : 0;
+          const points = days.map((day, index) => `${20 + index * step},${Math.max(28, y).toFixed(1)}`).join(" ");
+          return `<polyline points="${points}" fill="none" stroke="${getTariffColor(groupIndex)}" stroke-width="4" stroke-linecap="round"></polyline>`;
+        }).join("")}
+        ${days.map((day, index) => {
+          const step = days.length > 1 ? 580 / (days.length - 1) : 0;
+          return `<text x="${20 + index * step}" y="252" text-anchor="middle" font-size="11" fill="#64748b">${escapeHtml(day.label)}</text>`;
+        }).join("")}
+      </svg>
+      <div class="tariff-line-legend">
+        ${topGroups.map((group, index) => `<span><i style="background:${getTariffColor(index)}"></i>${escapeHtml(group.label)}</span>`).join("")}
+      </div>
+    </div>
+  `;
+}
+
+function renderTariffCostRanges(rows, total) {
+  const ranges = [
+    { key: "lt300", label: "До 300 сом", count: 0 },
+    { key: "300-400", label: "300 - 400 сом", count: 0 },
+    { key: "400-500", label: "400 - 500 сом", count: 0 },
+    { key: "500-600", label: "500 - 600 сом", count: 0 },
+    { key: "gt600", label: "Более 600 сом", count: 0 },
+    { key: "none", label: "Без тарифа", count: 0 }
+  ];
+  rows.forEach(row => {
+    const range = getTariffCostRange(row.rate);
+    const target = ranges.find(item => item.key === range.key);
+    if (target) target.count += row.count;
+  });
+  const panel = document.querySelector("#tariffCostRangesPanel");
+  if (!panel) return;
+  panel.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div><h3>Распределение по диапазонам стоимости</h3><p>Стоимость обслуживания одного терминала</p></div>
+    </div>
+    <div class="horizontal-bars">
+      ${ranges.map(range => `
+        <div class="horizontal-bar-row">
+          <span>${escapeHtml(range.label)}</span>
+          <i><b style="width:${percentOf(range.count, total)}%"></b></i>
+          <strong>${range.count}</strong>
+          <em>${percentOf(range.count, total)}%</em>
+        </div>
+      `).join("")}
+    </div>
+  `;
+}
+
+function getTariffChanges() {
+  return dashboard.tariffChanges || [];
+}
+
+function getTariffChangesForPeriod(period = getTariffPeriodSettings()) {
+  const since = new Date();
+  since.setDate(since.getDate() - period.days);
+  return getTariffChanges().filter(change => Date.parse(change.date || change.createdAt || 0) >= since.getTime());
+}
+
+function renderTariffChangeBars(period = getTariffPeriodSettings()) {
+  const changes = getTariffChangesForPeriod(period);
+  const panel = document.querySelector("#tariffChangesPanel");
+  if (!panel) return;
+  const pointCount = period.value === "12m" ? 12 : Math.min(period.points, 14);
+  const days = Array.from({ length: pointCount }, (_, index) => {
+    const date = new Date();
+    if (period.value === "12m") {
+      date.setMonth(date.getMonth() - (pointCount - 1 - index));
+      const monthKey = formatMonthOnly(date);
+      return {
+        label: date.toLocaleDateString("ru-RU", { month: "short" }),
+        count: changes.filter(change => formatMonthOnly(change.date || change.createdAt) === monthKey).length
+      };
+    }
+    date.setDate(date.getDate() - (pointCount - 1 - index));
+    const dayKey = formatDateOnly(date);
+    return {
+      label: date.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit" }),
+      count: changes.filter(change => formatDateOnly(change.date || change.createdAt) === dayKey).length
+    };
+  });
+  const max = Math.max(1, ...days.map(day => day.count));
+  panel.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div><h3>Изменения тарифов</h3><p>${period.title}</p></div>
+    </div>
+    <div class="bar-chart tariff-small-bars">
+      ${days.map(day => `
+        <div class="bar-chart-item">
+          <span>${day.count}</span>
+          <i style="height:${Math.max(2, (day.count / max) * 100)}%"></i>
+          <small>${escapeHtml(day.label)}</small>
+        </div>
+      `).join("")}
+    </div>
+  `;
+}
+
+function renderTariffTopClients(rows, total, period = getTariffPeriodSettings()) {
+  const panel = document.querySelector("#tariffTopClientsPanel");
+  if (!panel) return;
+  const map = new Map();
+  rows.forEach(row => {
+    if (!map.has(row.clientId)) {
+      map.set(row.clientId, { name: row.clientName, total: 0, amount: 0, tariffs: new Map() });
+    }
+    const client = map.get(row.clientId);
+    client.total += row.count;
+    client.amount += Math.round(row.amount * period.multiplier);
+    client.tariffs.set(row.label, (client.tariffs.get(row.label) || 0) + row.count);
+  });
+  const topClients = [...map.values()].sort((a, b) => b.total - a.total).slice(0, 10);
+  panel.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div><h3>ТОП-10 клиентов по начислениям</h3><p>Крупнейшие клиенты ${period.shortLabel}</p></div>
+    </div>
+    <div class="top-clients-table-wrap">
+      <table class="top-clients-table tariff-top-table">
+        <thead>
+          <tr><th>Клиент</th><th>Терминалов</th><th>Тарифы</th><th>Начислено</th><th>Доля</th></tr>
+        </thead>
+        <tbody>
+          ${topClients.map((client, index) => `
+            <tr>
+              <td><strong>${index + 1}. ${escapeHtml(client.name)}</strong></td>
+              <td>${client.total}</td>
+              <td>${[...client.tariffs.entries()].map(([label, count]) => `${escapeHtml(label)}: ${count}`).join("<br>")}</td>
+              <td>${formatMoney(client.amount)}</td>
+              <td><strong class="availability-value">${percentOf(client.total, total)}%</strong></td>
+            </tr>
+          `).join("") || `<tr><td colspan="5">Нет данных</td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderTariffRecentChanges(period = getTariffPeriodSettings()) {
+  const panel = document.querySelector("#tariffRecentChangesPanel");
+  if (!panel) return;
+  const changes = getTariffChangesForPeriod(period).slice(-8).reverse();
+  panel.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div><h3>Последние изменения тарифов</h3><p>${period.title}</p></div>
+    </div>
+    <div class="compact-list">
+      ${changes.map(change => `
+        <div>
+          <strong>${escapeHtml(change.terminal || change.terminalId || "Терминал")}</strong>
+          <span>${escapeHtml(change.clientName || "")}</span>
+          <small>${escapeHtml(change.oldTariff || "—")} → ${escapeHtml(change.newTariff || "—")}</small>
+        </div>
+      `).join("") || `<div class="empty-state">Изменений тарифов пока нет</div>`}
+    </div>
+  `;
+}
+
+function renderTariffDocuments() {
+  const panel = document.querySelector("#tariffDocumentsPanel");
+  if (!panel) return;
+  const documents = [];
+  (dashboard.clients || []).forEach(client => {
+    (client.terminals || []).forEach(terminal => {
+      (terminal.documents || []).forEach(document => documents.push({ ...document, clientName: client.name, terminalName: terminal.unitId || terminal.id }));
+    });
+  });
+  panel.innerHTML = `
+    <div class="dashboard-panel-head">
+      <div><h3>Документы по тарифам</h3><p>Документы из карточек терминалов</p></div>
+    </div>
+    <div class="document-stats">
+      <span><strong>${documents.length}</strong>Всего документов</span>
+      <span><strong>${documents.filter(document => !document.fileName).length}</strong>Без файла</span>
+    </div>
+    <div class="compact-list">
+      ${documents.slice(0, 5).map(document => `
+        <div>
+          <strong>${escapeHtml(document.title || document.fileName || "Документ")}</strong>
+          <span>${escapeHtml(document.clientName)} · ${escapeHtml(document.terminalName)}</span>
+        </div>
+      `).join("") || `<div class="empty-state">Документы не добавлены</div>`}
+    </div>
+  `;
+}
+
+function openTariffList(tariffKey) {
+  const groups = groupTariffRows(getFilteredTariffRows());
+  const group = groups.find(item => item.key === tariffKey);
+  if (!group) return;
+  let dialog = document.querySelector("#tariffListDialog");
+  if (!dialog) {
+    dialog = document.createElement("dialog");
+    dialog.id = "tariffListDialog";
+    dialog.className = "status-list-dialog";
+    document.body.appendChild(dialog);
+  }
+  dialog.innerHTML = `
+    <form method="dialog" class="status-list-modal">
+      <div class="document-viewer-topbar">
+        <div>
+          <h2>${escapeHtml(group.label)}</h2>
+          <p>${group.count} терминал(ов), начислено ${formatMoney(group.amount)}</p>
+        </div>
+        <button type="submit" class="viewer-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="table-wrap status-list-table">
+        <table>
+          <thead><tr><th>Клиент</th><th>Регион</th><th>Терминал</th><th>Серийный номер</th><th>Ставка</th><th>Начислено</th></tr></thead>
+          <tbody>
+            ${group.rows.map(row => `
+              <tr>
+                <td>${escapeHtml(row.clientName)}</td>
+                <td>${escapeHtml(row.region || "")}</td>
+                <td>${escapeHtml(row.terminalName || "")}</td>
+                <td>${escapeHtml(row.serialNumber || "—")}</td>
+                <td>${formatMoney(row.rate)}</td>
+                <td>${formatMoney(row.amount)}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    </form>
+  `;
+  dialog.showModal();
+}
+
+function exportTariffDashboard() {
+  const rows = getFilteredTariffRows();
+  const period = getTariffPeriodSettings();
+  const html = `
+    <html><head><meta charset="utf-8"></head><body>
+      <h2>Dashboard тарифов терминальной сети</h2>
+      <p>Период: ${escapeHtml(period.title)}</p>
+      <table border="1">
+        <thead><tr><th>Клиент</th><th>Регион</th><th>Терминал</th><th>Серийный номер</th><th>Тариф</th><th>Месячная ставка</th><th>Начислено за период</th></tr></thead>
+        <tbody>
+          ${rows.map(row => `
+            <tr>
+              <td>${escapeHtml(row.clientName)}</td>
+              <td>${escapeHtml(row.region || "")}</td>
+              <td>${escapeHtml(row.terminalName || "")}</td>
+              <td>${escapeHtml(row.serialNumber || "")}</td>
+              <td>${escapeHtml(row.label)}</td>
+              <td>${row.rate}</td>
+              <td>${Math.round(row.amount * period.multiplier)}</td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
+    </body></html>
+  `;
+  const blob = new Blob([`\uFEFF${html}`], { type: "application/vnd.ms-excel;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = `Dashboard_tariffs_${period.value}_${formatDateOnly(new Date())}.xls`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(link.href), 500);
 }
 
 async function loadKnowledgeBase() {
@@ -1729,6 +2362,7 @@ function showView(viewId, options = {}) {
   document.querySelector(`#${viewId}`).classList.add("active");
   const titles = {
     dashboardView: "Dashboard доступности системы",
+    tariffDashboardView: "Dashboard тарифов терминальной сети",
     clientsView: "Клиентская база",
     tasksView: "Задачи",
     knowledgeView: "База знаний",
@@ -3202,6 +3836,10 @@ document.querySelector("#statusFilter").addEventListener("change", renderTermina
 });
 document.querySelector("#dashboardRangeFilter")?.addEventListener("change", renderAvailabilityIntraday);
 document.querySelector("#exportDashboard")?.addEventListener("click", exportDashboardAnalytics);
+["#tariffClientFilter", "#tariffPlanFilter", "#tariffCostFilter", "#tariffPeriodFilter"].forEach(selector => {
+  document.querySelector(selector)?.addEventListener("change", renderTariffDashboard);
+});
+document.querySelector("#exportTariffDashboard")?.addEventListener("click", exportTariffDashboard);
 document.querySelector("#cancelServiceStatus").addEventListener("click", () => closeServiceStatusDialog(false));
 document.querySelector("#confirmServiceStatus").addEventListener("click", () => closeServiceStatusDialog(true));
 document.querySelector("#serviceStatusDialog").addEventListener("cancel", event => {
@@ -3334,6 +3972,12 @@ document.addEventListener("click", event => {
   const statusListButton = event.target.closest("[data-status-list]");
   if (statusListButton) {
     openStatusList(statusListButton.dataset.statusList);
+    return;
+  }
+
+  const tariffListButton = event.target.closest("[data-tariff-list]");
+  if (tariffListButton) {
+    openTariffList(tariffListButton.dataset.tariffList);
     return;
   }
 

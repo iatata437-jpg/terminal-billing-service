@@ -36,6 +36,7 @@
         </div>
       </div>
       <button class="nav-button active admin-only" data-view="dashboard">Dashboard</button>
+      <button class="nav-button admin-only" data-view="tariffDashboard">Dashboard тарифов</button>
       <button class="nav-button" data-view="clients">Клиенты и оплаты</button>
       <button class="nav-button" data-view="tasks">Задачи</button>
       <button class="nav-button" data-view="knowledge">База знаний</button>
@@ -91,6 +92,52 @@
         </section>
         <section class="status-analytics-grid" id="statusAnalytics"></section>
         <section class="dashboard-panel top-clients-panel" id="topClientsDashboard"></section>
+      </section>
+
+      <section class="view tariff-dashboard-view admin-only" id="tariffDashboardView">
+        <div class="section-head">
+          <div>
+            <h2>Dashboard тарифов терминальной сети</h2>
+            <p class="section-subtitle">Мониторинг тарифной структуры, начислений и средней стоимости обслуживания</p>
+          </div>
+          <div class="dashboard-filterbar">
+            <select id="tariffClientFilter">
+              <option value="">Все клиенты</option>
+            </select>
+            <select id="tariffPlanFilter">
+              <option value="">Все тарифы</option>
+            </select>
+            <select id="tariffCostFilter">
+              <option value="">Все стоимости</option>
+            </select>
+            <select id="tariffPeriodFilter">
+              <option value="7d">Последние 7 дней</option>
+              <option value="30d">Последние 30 дней</option>
+              <option value="12m">Последние 12 месяцев</option>
+            </select>
+            <button type="button" class="ghost" id="exportTariffDashboard">Экспорт</button>
+          </div>
+        </div>
+
+        <section class="tariff-kpi-grid" id="tariffKpis"></section>
+
+        <section class="tariff-dashboard-grid tariff-dashboard-grid--top">
+          <article class="dashboard-panel" id="tariffDistributionPanel"></article>
+          <article class="dashboard-panel" id="tariffChargesPanel"></article>
+          <article class="dashboard-panel" id="tariffAveragePanel"></article>
+        </section>
+
+        <section class="tariff-dashboard-grid tariff-dashboard-grid--middle">
+          <article class="dashboard-panel" id="tariffDynamicsPanel"></article>
+          <article class="dashboard-panel" id="tariffCostRangesPanel"></article>
+          <article class="dashboard-panel" id="tariffChangesPanel"></article>
+        </section>
+
+        <section class="tariff-dashboard-grid tariff-dashboard-grid--bottom">
+          <article class="dashboard-panel tariff-wide-panel" id="tariffTopClientsPanel"></article>
+          <article class="dashboard-panel" id="tariffRecentChangesPanel"></article>
+          <article class="dashboard-panel" id="tariffDocumentsPanel"></article>
+        </section>
       </section>
 
       <section class="view" id="tasksView">
