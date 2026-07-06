@@ -15,6 +15,7 @@ let activeKnowledgeLessonViewId = "";
 let clientTransactionsLoadingClientId = null;
 let clientTransactionsRequestSeq = 0;
 let clientReportRequestSeq = 0;
+let lastClientReportPayload = null;
 let activeClientId = null;
 let editingClientId = null;
 let activeViewerClientId = null;
@@ -76,6 +77,24 @@ const formatDateOnly = date => {
   value.setMinutes(value.getMinutes() - value.getTimezoneOffset());
   return value.toISOString().slice(0, 10);
 };
+
+const formatMonthOnly = date => {
+  const value = new Date(date);
+  value.setMinutes(value.getMinutes() - value.getTimezoneOffset());
+  return value.toISOString().slice(0, 7);
+};
+
+function getMonthDateRange(monthValue) {
+  const [year, month] = String(monthValue || "").split("-").map(Number);
+  if (!year || !month) return null;
+  const from = new Date(year, month - 1, 1);
+  const to = new Date(year, month, 0);
+  return {
+    from: formatDateOnly(from),
+    to: formatDateOnly(to),
+    title: from.toLocaleDateString("ru-RU", { month: "long", year: "numeric" })
+  };
+}
 
 const transactionStatusLabels = {
   approved: "Одобрено",
@@ -1746,29 +1765,34 @@ function setDefaultTransactionDates() {
   const now = new Date();
   const from = new Date(now);
   from.setDate(from.getDate() - 7);
-  for (const [fromId, toId] of [["#transactionFrom", "#transactionTo"], ["#reportFrom", "#reportTo"]]) {
+  for (const [fromId, toId] of [["#transactionFrom", "#transactionTo"]]) {
     const fromInput = document.querySelector(fromId);
     const toInput = document.querySelector(toId);
     if (fromInput && !fromInput.value) fromInput.value = formatDateOnly(from);
     if (toInput && !toInput.value) toInput.value = formatDateOnly(now);
   }
+  const reportMonth = document.querySelector("#reportMonth");
+  if (reportMonth && !reportMonth.value) reportMonth.value = formatMonthOnly(now);
 }
 
 function resetClientFinancePanels() {
   clientTransactionsRequestSeq += 1;
   clientReportRequestSeq += 1;
+  lastClientReportPayload = null;
   clientTransactionsRefreshInFlight = false;
   clientTransactionsLoadingClientId = null;
   const summary = document.querySelector("#transactionSummary");
   const table = document.querySelector("#transactionsTable");
   const report = document.querySelector("#reportResult");
+  const downloadReportButton = document.querySelector("#downloadReportCsv");
   if (summary) summary.innerHTML = "";
   if (table) {
     table.innerHTML = `<tr><td colspan="7"><div class="empty-state">Откройте вкладку транзакций, чтобы загрузить данные клиента</div></td></tr>`;
   }
   if (report) {
-    report.innerHTML = `<div class="empty-state">Выберите период и сформируйте отчет по этому клиенту</div>`;
+    report.innerHTML = `<div class="empty-state">Выберите месяц и сформируйте отчет по этому клиенту</div>`;
   }
+  if (downloadReportButton) downloadReportButton.disabled = true;
 }
 
 function showClientTab(tabName) {
@@ -2129,28 +2153,40 @@ async function buildClientReport(force = false) {
   if (!requestClientId) return;
   const requestSeq = ++clientReportRequestSeq;
   setDefaultTransactionDates();
-  const from = document.querySelector("#reportFrom").value;
-  const to = document.querySelector("#reportTo").value;
+  const monthInput = document.querySelector("#reportMonth");
+  const month = monthInput?.value || formatMonthOnly(new Date());
+  const range = getMonthDateRange(month);
+  const downloadReportButton = document.querySelector("#downloadReportCsv");
+  if (!range) {
+    document.querySelector("#reportResult").innerHTML = `<div class="empty-state error">Выберите месяц для отчета</div>`;
+    if (downloadReportButton) downloadReportButton.disabled = true;
+    return;
+  }
+  if (downloadReportButton) downloadReportButton.disabled = true;
+  lastClientReportPayload = null;
   document.querySelector("#reportResult").innerHTML = `<div class="loader">Формируем отчет...</div>`;
 
   try {
-    const payload = await requestJson(`/api/clients/${encodeURIComponent(requestClientId)}/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}${force ? "&refresh=1&full=1" : ""}`);
+    const payload = await requestJson(`/api/clients/${encodeURIComponent(requestClientId)}/report?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}${force ? "&refresh=1&full=1" : ""}`);
     if (activeClientId !== requestClientId || requestSeq !== clientReportRequestSeq) return;
-    renderReport(payload.report, payload.transactions || [], payload.sync);
+    lastClientReportPayload = { ...payload, month, monthTitle: range.title };
+    renderReport(payload.report, payload.transactions || [], payload.sync, range.title);
+    if (downloadReportButton) downloadReportButton.disabled = false;
   } catch (error) {
     if (activeClientId === requestClientId && requestSeq === clientReportRequestSeq) {
       document.querySelector("#reportResult").innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
+      if (downloadReportButton) downloadReportButton.disabled = true;
     }
   }
 }
 
-function renderReport(report, transactions, sync = null) {
+function renderReport(report, transactions, sync = null, monthTitle = "") {
   const totals = report?.totals || {};
   const rows = report?.byTerminal || [];
   document.querySelector("#reportResult").innerHTML = `
     ${renderTransactionSyncWarning(sync)}
     <div class="report-summary report-summary-large">
-      <article><span>Период</span><strong>${escapeHtml(report?.period?.from || "")} - ${escapeHtml(report?.period?.to || "")}</strong></article>
+      <article><span>Месяц</span><strong>${escapeHtml(monthTitle || `${report?.period?.from || ""} - ${report?.period?.to || ""}`)}</strong></article>
       <article><span>Транзакций</span><strong>${Number(totals.count || 0)}</strong></article>
       <article><span>Успешных</span><strong>${Number(totals.approved || 0)}</strong></article>
       <article><span>Отмен</span><strong>${Number(totals.cancelled || 0)}</strong></article>
@@ -2181,6 +2217,56 @@ function renderReport(report, transactions, sync = null) {
       </table>
     </div>
   `;
+}
+
+function csvValue(value) {
+  return `"${String(value ?? "").replace(/"/g, '""')}"`;
+}
+
+function downloadClientReportCsv() {
+  if (!lastClientReportPayload?.report || !activeClientId) return;
+  const client = dashboard.clients.find(item => item.id === activeClientId);
+  const report = lastClientReportPayload.report;
+  const totals = report.totals || {};
+  const rows = report.byTerminal || [];
+  const monthTitle = lastClientReportPayload.monthTitle || "";
+  const csvRows = [
+    ["Клиент", client?.name || activeClientId],
+    ["Месяц", monthTitle],
+    ["Период", `${report.period?.from || ""} - ${report.period?.to || ""}`],
+    ["Операций", totals.count || 0],
+    ["Успешных", totals.approved || 0],
+    ["Отмен", totals.cancelled || 0],
+    ["Итого", totals.amount || 0],
+    ["Безналично", totals.cashless || 0],
+    ["Наличными", totals.cash || 0],
+    [],
+    ["Терминал", "Серийный номер", "Операций", "Сумма"]
+  ];
+
+  if (rows.length) {
+    for (const row of rows) {
+      csvRows.push([
+        row.terminalName || row.unitId || "",
+        row.serialNumber || "",
+        row.count || 0,
+        row.amount || 0
+      ]);
+    }
+  } else {
+    csvRows.push(["Нет данных за выбранный месяц", "", "", ""]);
+  }
+
+  const csv = `\uFEFF${csvRows.map(row => row.map(csvValue).join(";")).join("\n")}`;
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const link = document.createElement("a");
+  const safeClient = (client?.name || activeClientId).replace(/[\\/:*?"<>|]+/g, "_");
+  link.href = URL.createObjectURL(blob);
+  link.download = `Отчет_${safeClient}_${lastClientReportPayload.month || "month"}.csv`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(link.href);
 }
 
 function renderTerminalModeCell(client, terminal) {
@@ -3104,6 +3190,14 @@ document.querySelectorAll("[data-client-tab]").forEach(button => {
 });
 document.querySelector("#refreshTransactions").addEventListener("click", () => loadClientTransactions(true));
 document.querySelector("#buildReport").addEventListener("click", () => buildClientReport(true));
+document.querySelector("#downloadReportCsv")?.addEventListener("click", downloadClientReportCsv);
+document.querySelector("#reportMonth")?.addEventListener("change", () => {
+  lastClientReportPayload = null;
+  const downloadReportButton = document.querySelector("#downloadReportCsv");
+  if (downloadReportButton) downloadReportButton.disabled = true;
+  const report = document.querySelector("#reportResult");
+  if (report) report.innerHTML = `<div class="empty-state">Нажмите "Сформировать", чтобы выгрузить отчет за выбранный месяц</div>`;
+});
 document.querySelector("#refreshData").addEventListener("click", async () => {
   await loadData(currentUser?.role === "client" ? false : true);
   if (currentUser?.role !== "client") {

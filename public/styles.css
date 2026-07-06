@@ -2038,6 +2038,24 @@ tr:last-child td {
   width: 150px;
 }
 
+.monthly-report-actions {
+  align-items: end;
+}
+
+.month-picker-label {
+  display: grid;
+  gap: 6px;
+  min-width: 210px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.month-picker-label input[type="month"] {
+  width: 100%;
+  min-height: 44px;
+}
+
 .report-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

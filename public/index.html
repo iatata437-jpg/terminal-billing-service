@@ -333,10 +333,13 @@
         <div class="client-tab-panel" id="clientReportsPanel">
           <div class="section-head compact">
             <h3>Отчетность</h3>
-            <div class="section-actions">
-              <input id="reportFrom" type="date" />
-              <input id="reportTo" type="date" />
+            <div class="section-actions monthly-report-actions">
+              <label class="month-picker-label">
+                <span>Месяц отчета</span>
+                <input id="reportMonth" type="month" />
+              </label>
               <button type="button" id="buildReport">Сформировать</button>
+              <button type="button" class="ghost" id="downloadReportCsv" disabled>Скачать CSV</button>
             </div>
           </div>
           <div id="reportResult"></div>
