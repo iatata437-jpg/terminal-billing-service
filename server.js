@@ -94,6 +94,32 @@ const mimeTypes = {
   ".json": "application/json; charset=utf-8"
 };
 
+function buildInlineIndexHtml(indexContent) {
+  let html = indexContent.toString("utf8");
+
+  try {
+    const styles = fs.readFileSync(path.join(PUBLIC_DIR, "styles.css"), "utf8");
+    html = html.replace(
+      /<link\s+rel="stylesheet"\s+href="styles\.css"\s*\/?>/i,
+      `<style data-inline-asset="styles.css">\n${styles}\n</style>`
+    );
+  } catch {
+    // Keep the external stylesheet when the inline asset cannot be read.
+  }
+
+  try {
+    const script = fs.readFileSync(path.join(PUBLIC_DIR, "app.js"), "utf8");
+    html = html.replace(
+      /<script\s+src="app\.js"><\/script>/i,
+      `<script data-inline-asset="app.js">\n${script}\n</script>`
+    );
+  } catch {
+    // Keep the external script when the inline asset cannot be read.
+  }
+
+  return Buffer.from(html, "utf8");
+}
+
 let sqlStore = null;
 
 function getSqlStore() {
@@ -4516,11 +4542,12 @@ function serveStatic(req, res, url) {
             res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
             return res.end("Файл не найден");
           }
+          const html = buildInlineIndexHtml(indexContent);
           res.writeHead(200, {
             "Content-Type": mimeTypes[".html"] || "text/html; charset=utf-8",
             "Cache-Control": "no-store"
           });
-          return res.end(indexContent);
+          return res.end(html);
         });
         return;
       }
@@ -4529,11 +4556,12 @@ function serveStatic(req, res, url) {
     }
 
     const extension = path.extname(filePath);
+    const responseContent = extension === ".html" ? buildInlineIndexHtml(content) : content;
     res.writeHead(200, {
       "Content-Type": mimeTypes[extension] || "application/octet-stream",
       "Cache-Control": "no-store"
     });
-    res.end(content);
+    res.end(responseContent);
   });
 }
 
