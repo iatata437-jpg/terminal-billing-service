@@ -38,4 +38,6 @@ jobs:
           port: ${{ secrets.SERVER_PORT }}
           script: |
             set -e
-            /home/${{ secrets.SERVER_USER }}/terminal-billing-service/deploy-from-github.sh
+            APP_DIR="${APP_DIR:-/root/crm}"
+            SERVICE_NAME="${SERVICE_NAME:-payter-crm.service}"
+            bash "$APP_DIR/deploy-from-github.sh"
