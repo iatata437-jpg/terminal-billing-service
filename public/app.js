@@ -1090,7 +1090,7 @@ function openTariffList(tariffKey) {
         </div>
         <button type="submit" class="viewer-close" aria-label="Close">&times;</button>
       </div>
-      <div class="table-wrap status-list-table">
+      <div class="table-wrap status-list-table tariff-list-table">
         <table>
           <thead><tr><th>Клиент</th><th>Регион</th><th>Терминал</th><th>Серийный номер</th><th>Ставка</th><th>Начислено</th></tr></thead>
           <tbody>
