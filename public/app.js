@@ -1784,7 +1784,7 @@ function resetClientFinancePanels() {
   const summary = document.querySelector("#transactionSummary");
   const table = document.querySelector("#transactionsTable");
   const report = document.querySelector("#reportResult");
-  const downloadReportButton = document.querySelector("#downloadReportCsv");
+  const downloadReportButton = document.querySelector("#downloadReportXls");
   if (summary) summary.innerHTML = "";
   if (table) {
     table.innerHTML = `<tr><td colspan="7"><div class="empty-state">Откройте вкладку транзакций, чтобы загрузить данные клиента</div></td></tr>`;
@@ -2156,7 +2156,7 @@ async function buildClientReport(force = false) {
   const monthInput = document.querySelector("#reportMonth");
   const month = monthInput?.value || formatMonthOnly(new Date());
   const range = getMonthDateRange(month);
-  const downloadReportButton = document.querySelector("#downloadReportCsv");
+  const downloadReportButton = document.querySelector("#downloadReportXls");
   if (!range) {
     document.querySelector("#reportResult").innerHTML = `<div class="empty-state error">Выберите месяц для отчета</div>`;
     if (downloadReportButton) downloadReportButton.disabled = true;
@@ -2219,54 +2219,77 @@ function renderReport(report, transactions, sync = null, monthTitle = "") {
   `;
 }
 
-function csvValue(value) {
-  return `"${String(value ?? "").replace(/"/g, '""')}"`;
+function excelCell(value) {
+  return escapeHtml(value ?? "");
 }
 
-function downloadClientReportCsv() {
+function downloadClientReportXls() {
   if (!lastClientReportPayload?.report || !activeClientId) return;
   const client = dashboard.clients.find(item => item.id === activeClientId);
   const report = lastClientReportPayload.report;
   const totals = report.totals || {};
   const rows = report.byTerminal || [];
   const monthTitle = lastClientReportPayload.monthTitle || "";
-  const csvRows = [
-    ["Клиент", client?.name || activeClientId],
-    ["Месяц", monthTitle],
-    ["Период", `${report.period?.from || ""} - ${report.period?.to || ""}`],
-    ["Операций", totals.count || 0],
-    ["Успешных", totals.approved || 0],
-    ["Отмен", totals.cancelled || 0],
-    ["Итого", totals.amount || 0],
-    ["Безналично", totals.cashless || 0],
-    ["Наличными", totals.cash || 0],
-    [],
-    ["Терминал", "Серийный номер", "Операций", "Сумма"]
-  ];
+  const terminalRows = rows.length
+    ? rows.map(row => `
+      <tr>
+        <td>${excelCell(row.terminalName || row.unitId || "")}</td>
+        <td>${excelCell(row.serialNumber || "")}</td>
+        <td class="num">${Number(row.count || 0)}</td>
+        <td class="num">${Number(row.amount || 0)}</td>
+      </tr>
+    `).join("")
+    : `<tr><td colspan="4">Нет данных за выбранный месяц</td></tr>`;
 
-  if (rows.length) {
-    for (const row of rows) {
-      csvRows.push([
-        row.terminalName || row.unitId || "",
-        row.serialNumber || "",
-        row.count || 0,
-        row.amount || 0
-      ]);
-    }
-  } else {
-    csvRows.push(["Нет данных за выбранный месяц", "", "", ""]);
-  }
-
-  const csv = `\uFEFF${csvRows.map(row => row.map(csvValue).join(";")).join("\n")}`;
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const workbookHtml = `<!doctype html>
+    <html>
+      <head>
+        <meta charset="utf-8" />
+        <style>
+          body { font-family: Arial, sans-serif; }
+          h1 { font-size: 20px; }
+          table { border-collapse: collapse; margin-bottom: 18px; }
+          th, td { border: 1px solid #b9c6d2; padding: 8px 10px; }
+          th { background: #eef4f8; font-weight: 700; }
+          .num { mso-number-format: "0"; text-align: right; }
+        </style>
+      </head>
+      <body>
+        <h1>Отчет по клиенту</h1>
+        <table>
+          <tr><th>Клиент</th><td>${excelCell(client?.name || activeClientId)}</td></tr>
+          <tr><th>Месяц</th><td>${excelCell(monthTitle)}</td></tr>
+          <tr><th>Период</th><td>${excelCell(`${report.period?.from || ""} - ${report.period?.to || ""}`)}</td></tr>
+          <tr><th>Операций</th><td class="num">${Number(totals.count || 0)}</td></tr>
+          <tr><th>Успешных</th><td class="num">${Number(totals.approved || 0)}</td></tr>
+          <tr><th>Отмен</th><td class="num">${Number(totals.cancelled || 0)}</td></tr>
+          <tr><th>Итого</th><td class="num">${Number(totals.amount || 0)}</td></tr>
+          <tr><th>Безналично</th><td class="num">${Number(totals.cashless || 0)}</td></tr>
+          <tr><th>Наличными</th><td class="num">${Number(totals.cash || 0)}</td></tr>
+        </table>
+        <table>
+          <thead>
+            <tr>
+              <th>Терминал</th>
+              <th>Серийный номер</th>
+              <th>Операций</th>
+              <th>Сумма</th>
+            </tr>
+          </thead>
+          <tbody>${terminalRows}</tbody>
+        </table>
+      </body>
+    </html>`;
+  const blob = new Blob([`\uFEFF${workbookHtml}`], { type: "application/vnd.ms-excel;charset=utf-8" });
   const link = document.createElement("a");
   const safeClient = (client?.name || activeClientId).replace(/[\\/:*?"<>|]+/g, "_");
-  link.href = URL.createObjectURL(blob);
-  link.download = `Отчет_${safeClient}_${lastClientReportPayload.month || "month"}.csv`;
+  const objectUrl = URL.createObjectURL(blob);
+  link.href = objectUrl;
+  link.download = `Отчет_${safeClient}_${lastClientReportPayload.month || "month"}.xls`;
   document.body.append(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(link.href);
+  URL.revokeObjectURL(objectUrl);
 }
 
 function renderTerminalModeCell(client, terminal) {
@@ -3190,10 +3213,10 @@ document.querySelectorAll("[data-client-tab]").forEach(button => {
 });
 document.querySelector("#refreshTransactions").addEventListener("click", () => loadClientTransactions(true));
 document.querySelector("#buildReport").addEventListener("click", () => buildClientReport(true));
-document.querySelector("#downloadReportCsv")?.addEventListener("click", downloadClientReportCsv);
+document.querySelector("#downloadReportXls")?.addEventListener("click", downloadClientReportXls);
 document.querySelector("#reportMonth")?.addEventListener("change", () => {
   lastClientReportPayload = null;
-  const downloadReportButton = document.querySelector("#downloadReportCsv");
+  const downloadReportButton = document.querySelector("#downloadReportXls");
   if (downloadReportButton) downloadReportButton.disabled = true;
   const report = document.querySelector("#reportResult");
   if (report) report.innerHTML = `<div class="empty-state">Нажмите "Сформировать", чтобы выгрузить отчет за выбранный месяц</div>`;
