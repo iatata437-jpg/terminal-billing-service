@@ -3,7 +3,6 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const mammoth = require("mammoth");
-const XLSX = require("xlsx");
 const AdmZip = require("adm-zip");
 const { VendotekClient } = require("./vendotekClient");
 const { BepayClient } = require("./bepayClient");
@@ -21,8 +20,12 @@ const TASK_ATTACHMENTS_DIR = path.join(DATA_DIR, "task-attachments");
 const KNOWLEDGE_VIDEOS_DIR = path.join(DATA_DIR, "knowledge-videos");
 const KNOWLEDGE_IMAGES_DIR = path.join(DATA_DIR, "knowledge-images");
 const USE_SQL_DB = process.env.USE_SQL_DB !== "false";
+const SQL_WRITE_SYNC = process.env.SQL_WRITE_SYNC !== "false";
 const CACHE_TTL_MS = Number(process.env.VENDOTEK_CACHE_TTL_MS || 5 * 60 * 1000);
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || process.env.VENDOTEK_EMAIL || "dr.carter84@gmail.com").toLowerCase();
+const SESSION_MAX_AGE_SECONDS = Number(process.env.SESSION_MAX_AGE_SECONDS || 12 * 60 * 60);
+const MAX_LOGIN_ATTEMPTS = Number(process.env.MAX_LOGIN_ATTEMPTS || 8);
+const MAX_API_REQUESTS_PER_MINUTE = Number(process.env.MAX_API_REQUESTS_PER_MINUTE || 240);
 const BEPAY_QR_STATUS_POLL_MS = Number(process.env.BEPAY_QR_STATUS_POLL_MS || 10_000);
 const BEPAY_QR_STATUS_LOOKBACK_MS = Number(process.env.BEPAY_QR_STATUS_LOOKBACK_MS || 24 * 60 * 60 * 1000);
 const VENDOTEK_TRANSACTION_DEFAULT_PAGES = Number(process.env.VENDOTEK_TRANSACTION_DEFAULT_PAGES || 20);
@@ -33,7 +36,7 @@ const SUPPORT_TASK_API_URL = process.env.SUPPORT_TASK_API_URL || "https://termt.
 const SUPPORT_TASK_API_TOKEN = process.env.SUPPORT_TASK_API_TOKEN || "";
 const SUPPORT_TASK_AUTH_HEADER = process.env.SUPPORT_TASK_AUTH_HEADER || "Authorization";
 const SUPPORT_TASK_AUTH_PREFIX = process.env.SUPPORT_TASK_AUTH_PREFIX ?? "Bearer ";
-const SUPPORT_TASK_TOKEN_QUERY_NAME = process.env.SUPPORT_TASK_TOKEN_QUERY_NAME || "api_token";
+const SUPPORT_TASK_TOKEN_QUERY_NAME = process.env.SUPPORT_TASK_TOKEN_QUERY_NAME || "";
 const SUPPORT_TASK_AUTHOR_ID = process.env.SUPPORT_TASK_AUTHOR_ID || "";
 const SUPPORT_TASK_AUTHOR_TYPE = process.env.SUPPORT_TASK_AUTHOR_TYPE || "employee";
 const APP_TIME_ZONE = process.env.APP_TIME_ZONE || "Asia/Bishkek";
@@ -69,6 +72,7 @@ const DEFAULT_BILLING_MODE = "rental";
 const CLIENT_TERMINAL_VISIBLE_DAYS = 14;
 
 const sessions = new Map();
+const rateBuckets = new Map();
 const vendotekCache = {
   expiresAt: 0,
   clients: null,
@@ -193,7 +197,7 @@ function writeDb(db, options = {}) {
 
   if (USE_SQL_DB) {
     const store = getSqlStore();
-    if (options.immediate) {
+    if (options.immediate || SQL_WRITE_SYNC) {
       store.flushSync(db);
       return;
     }
@@ -251,11 +255,12 @@ process.once("SIGTERM", () => {
 
 function sendJson(res, statusCode, payload, headers = {}) {
   res.writeHead(statusCode, {
+    ...securityHeaders(),
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     ...headers
   });
-  res.end(JSON.stringify(payload));
+  res.end(JSON.stringify(sanitizeResponsePayload(payload)));
 }
 
 function requireAdmin(session, res, message) {
@@ -266,10 +271,42 @@ function requireAdmin(session, res, message) {
 
 function sendBuffer(res, statusCode, buffer, headers = {}) {
   res.writeHead(statusCode, {
+    ...securityHeaders(),
     "Cache-Control": "no-store",
     ...headers
   });
   res.end(buffer);
+}
+
+function securityHeaders() {
+  return {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "same-origin",
+    "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-src 'self' data: blob: https://www.youtube.com https://player.vimeo.com https://rutube.ru; media-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'"
+  };
+}
+
+function sanitizeResponsePayload(value) {
+  if (Array.isArray(value)) return value.map(sanitizeResponsePayload);
+  if (!value || typeof value !== "object") return value;
+  const result = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (["message", "error", "lastError", "statusError"].includes(key) && typeof item === "string") {
+      result[key] = cleanPublicError(item);
+    } else {
+      result[key] = sanitizeResponsePayload(item);
+    }
+  }
+  return result;
+}
+
+function cleanPublicError(message = "") {
+  const text = String(message || "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.slice(0, 500) || "Ошибка сервера";
 }
 
 function escapeHtml(value) {
@@ -388,40 +425,26 @@ function renderPowerPointPreview(buffer) {
   `;
 }
 
-function renderSpreadsheetPreview(buffer) {
-  if (buffer.length > SPREADSHEET_PREVIEW_MAX_BYTES) {
-    return renderTextPreview(
-      `Spreadsheet preview is limited to ${Math.round(SPREADSHEET_PREVIEW_MAX_BYTES / 1024 / 1024)} MB. The file is stored in the terminal card.`,
-      "Spreadsheet preview"
-    );
-  }
+function renderSpreadsheetPreview() {
+  return renderTextPreview(
+    "Предпросмотр XLS/XLSX отключен из-за уязвимой библиотеки парсинга. Файл сохранен в карточке терминала.",
+    "Табличный документ"
+  );
+}
 
-  const workbook = XLSX.read(buffer, {
-    type: "buffer",
-    cellFormula: false,
-    cellHTML: false,
-    sheetRows: SPREADSHEET_PREVIEW_MAX_ROWS
-  });
-  const sheets = workbook.SheetNames.slice(0, SPREADSHEET_PREVIEW_MAX_SHEETS).map(name => {
-    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[name], {
-      header: 1,
-      raw: false,
-      defval: ""
-    }).slice(0, SPREADSHEET_PREVIEW_MAX_ROWS);
-    const htmlRows = rows.map(row => `
-      <tr>
-        ${row.slice(0, SPREADSHEET_PREVIEW_MAX_COLUMNS).map(cell => `<td>${escapeHtml(cell)}</td>`).join("")}
-      </tr>
-    `).join("");
-    return `
-      <section class="generated-sheet">
-        <h3>${escapeHtml(name)}</h3>
-        <table>${htmlRows || "<tr><td>Empty sheet</td></tr>"}</table>
-      </section>
-    `;
-  }).join("");
-
-  return `<section class="generated-preview generated-preview--sheet">${sheets || "<p>No sheets found</p>"}</section>`;
+function sanitizeGeneratedHtml(html = "") {
+  const allowedTags = new Set(["p", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "h1", "h2", "h3", "h4", "section", "article", "pre"]);
+  return String(html || "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\s(?:href|src|xlink:href)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/<\/?([a-z0-9:-]+)(?:\s[^>]*)?>/gi, (tag, name) => {
+      const normalized = String(name || "").toLowerCase();
+      if (!allowedTags.has(normalized)) return "";
+      return tag.startsWith("</") ? `</${normalized}>` : `<${normalized}>`;
+    });
 }
 
 async function buildDocumentPreview(document) {
@@ -443,22 +466,12 @@ async function buildDocumentPreview(document) {
 
   if (extension === "docx" || type.includes("wordprocessingml")) {
     const result = await mammoth.convertToHtml({ buffer });
+    result.value = sanitizeGeneratedHtml(result.value);
     return { mode: "html", html: `<section class="generated-preview generated-preview--docx">${result.value || "<p>Документ пустой</p>"}</section>` };
   }
 
   if (["xlsx", "xls", "ods"].includes(extension) || type.includes("spreadsheet") || type.includes("excel")) {
     return { mode: "html", html: renderSpreadsheetPreview(buffer) };
-  }
-
-  if (false && (["xlsx", "xls", "ods"].includes(extension) || type.includes("spreadsheet") || type.includes("excel"))) {
-    const workbook = XLSX.read(buffer, { type: "buffer" });
-    const sheets = workbook.SheetNames.map(name => `
-      <section class="generated-sheet">
-        <h3>${escapeHtml(name)}</h3>
-        ${renderSpreadsheetPreview(buffer)}
-      </section>
-    `).join("");
-    return { mode: "html", html: `<section class="generated-preview generated-preview--sheet">${sheets || "<p>Таблицы не найдены</p>"}</section>` };
   }
 
   if (extension === "pptx" || type.includes("presentationml")) {
@@ -599,6 +612,43 @@ function sanitizeFileName(fileName = "") {
     .trim()
     .slice(0, 180);
   return cleaned || "file";
+}
+
+function fileSignature(buffer = Buffer.alloc(0)) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return "unknown";
+  const hex = buffer.subarray(0, 12).toString("hex");
+  const ascii = buffer.subarray(0, 12).toString("ascii");
+  if (hex.startsWith("25504446")) return "pdf";
+  if (hex.startsWith("89504e47")) return "png";
+  if (hex.startsWith("ffd8ff")) return "jpg";
+  if (hex.startsWith("47494638")) return "gif";
+  if (ascii.startsWith("RIFF") && ascii.includes("WEBP")) return "webp";
+  if (hex.startsWith("504b0304")) return "zip";
+  if (hex.startsWith("d0cf11e0")) return "office";
+  if (ascii.slice(4, 12).includes("ftyp")) return "mp4";
+  return "unknown";
+}
+
+function assertAllowedUpload(file, { kind = "file", allowedExtensions = [], allowedMimePrefixes = [], maxBytes = TASK_ATTACHMENT_MAX_BYTES } = {}) {
+  if (!file?.buffer?.length) return;
+  if (file.buffer.length > maxBytes) {
+    throw new Error(`Файл "${file.fileName || "file"}" больше ${Math.round(maxBytes / 1024 / 1024)} МБ`);
+  }
+  const extension = getFileExtension(file.fileName);
+  const mimeType = String(file.mimeType || "").toLowerCase();
+  if (allowedExtensions.length && !allowedExtensions.includes(extension)) {
+    throw new Error(`Недопустимый тип файла "${file.fileName || "file"}"`);
+  }
+  if (allowedMimePrefixes.length && !allowedMimePrefixes.some(prefix => mimeType.startsWith(prefix))) {
+    throw new Error(`Недопустимый MIME-тип файла "${file.fileName || "file"}"`);
+  }
+  const signature = fileSignature(file.buffer);
+  if (kind === "image" && !["png", "jpg", "gif", "webp"].includes(signature)) {
+    throw new Error(`Файл "${file.fileName || "file"}" не похож на изображение`);
+  }
+  if (kind === "video" && !["mp4", "unknown"].includes(signature)) {
+    throw new Error(`Файл "${file.fileName || "file"}" не похож на видео`);
+  }
 }
 
 async function collectTaskBody(req) {
@@ -1623,33 +1673,35 @@ async function fetchDashboardAnalyticsFast(db, force = false, filters = {}) {
 }
 
 function analyticsToWorkbook(analytics) {
-  const workbook = XLSX.utils.book_new();
-  const summaryRows = [
-    ["Показатель", "Значение"],
-    ["Всего терминалов", analytics.summary.total],
-    ["Доступно", analytics.summary.available],
-    ["Доступность, %", analytics.summary.availablePercent],
-    ["В сети", analytics.summary.online],
-    ["С ошибкой", analytics.summary.error],
-    ["До 24 часов", analytics.summary.offlineRecent],
-    ["Не в сети", analytics.summary.offlineLong],
-    ["Более 1 месяца", analytics.summary.offlineStale],
-    ["Обновлено", new Date(analytics.generatedAt).toLocaleString("ru-RU")]
-  ];
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(summaryRows), "Сводка");
+  const sheets = [];
+  sheets.push({
+    name: "Summary",
+    rows: [
+      ["Metric", "Value"],
+      ["Total terminals", analytics.summary.total],
+      ["Available", analytics.summary.available],
+      ["Availability, %", analytics.summary.availablePercent],
+      ["Online", analytics.summary.online],
+      ["With error", analytics.summary.error],
+      ["Up to 24h", analytics.summary.offlineRecent],
+      ["Offline", analytics.summary.offlineLong],
+      ["Over 1 month", analytics.summary.offlineStale],
+      ["Updated", new Date(analytics.generatedAt).toLocaleString("ru-RU")]
+    ]
+  });
 
   for (const status of TERMINAL_STATUS_DEFS) {
-    const block = analytics.statuses[status.key];
-    const rows = [["Клиент", "Регион", "Кол-во", "%"]];
-    for (const client of block.clients) {
+    const block = analytics.statuses[status.key] || { clients: [] };
+    const rows = [["Client", "Region", "Count", "%"]];
+    for (const client of block.clients || []) {
       rows.push([client.clientName, client.region, client.count, client.percent]);
     }
-    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), status.shortLabel.replace(/[\\/?*[\]:]/g, ""));
+    sheets.push({ name: status.shortLabel || status.key, rows });
   }
 
-  const topRows = [["Клиент", "Всего", "Доступность, %", "В сети", "С ошибкой", "До 24 часов", "Не в сети", "Более 1 месяца"]];
-  for (const client of analytics.topClients) {
-    const byStatus = Object.fromEntries(client.statuses.map(status => [status.key, status.count]));
+  const topRows = [["Client", "Total", "Availability, %", "Online", "With error", "Up to 24h", "Offline", "Over 1 month"]];
+  for (const client of analytics.topClients || []) {
+    const byStatus = Object.fromEntries((client.statuses || []).map(status => [status.key, status.count]));
     topRows.push([
       client.name,
       client.total,
@@ -1661,22 +1713,95 @@ function analyticsToWorkbook(analytics) {
       byStatus.offline_stale || 0
     ]);
   }
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(topRows), "ТОП-10");
+  sheets.push({ name: "Top 10", rows: topRows });
 
-  const dailyRows = [["Дата", "Всего", "Доступно", "Доступность, %"]];
-  for (const day of analytics.history.last7Days) {
+  const dailyRows = [["Date", "Total", "Available", "Availability, %"]];
+  for (const day of analytics.history?.last7Days || []) {
     dailyRows.push([day.date, day.total, day.available, day.percent]);
   }
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(dailyRows), "7 дней");
+  sheets.push({ name: "Last 7 days", rows: dailyRows });
 
-  const lineRows = [["Время", "Дата", "Всего", "Доступно", "Доступность, %"]];
-  for (const sample of analytics.history.line.samples) {
+  const lineRows = [["Time", "Date", "Total", "Available", "Availability, %"]];
+  for (const sample of analytics.history?.line?.samples || []) {
     lineRows.push([sample.time, sample.date, sample.total, sample.available, sample.percent]);
   }
-  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(lineRows), "Динамика");
-  return workbook;
+  sheets.push({ name: "Dynamics", rows: lineRows });
+  return createXlsxBuffer(sheets);
 }
 
+function createXlsxBuffer(sheets) {
+  const workbookSheets = (sheets || []).map((sheet, index) => ({
+    id: index + 1,
+    name: sanitizeSheetName(sheet.name || `Sheet ${index + 1}`),
+    rows: Array.isArray(sheet.rows) ? sheet.rows : []
+  }));
+  const zip = new AdmZip();
+  zip.addFile("[Content_Types].xml", Buffer.from(buildXlsxContentTypes(workbookSheets), "utf8"));
+  zip.addFile("_rels/.rels", Buffer.from(buildXlsxRootRels(), "utf8"));
+  zip.addFile("xl/workbook.xml", Buffer.from(buildXlsxWorkbook(workbookSheets), "utf8"));
+  zip.addFile("xl/_rels/workbook.xml.rels", Buffer.from(buildXlsxWorkbookRels(workbookSheets), "utf8"));
+  workbookSheets.forEach(sheet => {
+    zip.addFile(`xl/worksheets/sheet${sheet.id}.xml`, Buffer.from(buildXlsxWorksheet(sheet.rows), "utf8"));
+  });
+  return zip.toBuffer();
+}
+
+function sanitizeSheetName(name) {
+  const cleaned = String(name || "Sheet").replace(/[\/?*[]:]/g, " ").trim().slice(0, 31);
+  return cleaned || "Sheet";
+}
+
+function xlsxEscape(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function columnName(index) {
+  let column = "";
+  let value = index + 1;
+  while (value > 0) {
+    const remainder = (value - 1) % 26;
+    column = String.fromCharCode(65 + remainder) + column;
+    value = Math.floor((value - 1) / 26);
+  }
+  return column;
+}
+
+function buildXlsxWorksheet(rows) {
+  const body = rows.map((row, rowIndex) => {
+    const cells = (row || []).map((value, columnIndex) => {
+      const ref = `${columnName(columnIndex)}${rowIndex + 1}`;
+      if (typeof value === "number" && Number.isFinite(value)) {
+        return `<c r="${ref}"><v>${value}</v></c>`;
+      }
+      return `<c r="${ref}" t="inlineStr"><is><t>${xlsxEscape(value)}</t></is></c>`;
+    }).join("");
+    return `<row r="${rowIndex + 1}">${cells}</row>`;
+  }).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${body}</sheetData></worksheet>`;
+}
+
+function buildXlsxContentTypes(sheets) {
+  const sheetOverrides = sheets.map(sheet => `<Override PartName="/xl/worksheets/sheet${sheet.id}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheetOverrides}</Types>`;
+}
+
+function buildXlsxRootRels() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+}
+
+function buildXlsxWorkbook(sheets) {
+  const sheetXml = sheets.map(sheet => `<sheet name="${xlsxEscape(sheet.name)}" sheetId="${sheet.id}" r:id="rId${sheet.id}"/>`).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheetXml}</sheets></workbook>`;
+}
+
+function buildXlsxWorkbookRels(sheets) {
+  const rels = sheets.map(sheet => `<Relationship Id="rId${sheet.id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${sheet.id}.xml"/>`).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`;
+}
 async function fetchVendotekTerminalStats(force = false) {
   const db = readDb();
   const analytics = await fetchVendotekTerminalAnalytics(db, force);
@@ -2845,7 +2970,7 @@ async function login(req, res) {
   writeDb(db);
 
   sendJson(res, 200, { user: publicSession(session) }, {
-    "Set-Cookie": `tb_session=${session.id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200`
+    "Set-Cookie": buildSessionCookie(session.id)
   });
 }
 
@@ -2958,7 +3083,11 @@ async function handleBepayWebhook(req, res) {
   const expectedSecret = process.env.BEPAY_WEBHOOK_API_KEY_VALUE || "";
   const providedSecret = req.headers[headerName.toLowerCase()];
 
-  if (expectedSecret && providedSecret !== expectedSecret) {
+  if (!expectedSecret) {
+    return sendJson(res, 503, { message: "Webhook BePay не настроен: отсутствует секрет проверки" });
+  }
+
+  if (providedSecret !== expectedSecret) {
     return sendJson(res, 401, { message: "Неверный ключ webhook" });
   }
 
@@ -3051,6 +3180,7 @@ function startQrStatusPolling() {
 }
 
 function buildSession(email, self, env) {
+  const now = Date.now();
   const role = email.toLowerCase() === ADMIN_EMAIL ? "admin" : "client";
   const allowedOrgs = role === "admin" ? [] : extractAllowedOrgs(self, env);
   return {
@@ -3060,7 +3190,8 @@ function buildSession(email, self, env) {
     name: self?.name || email,
     organization: normalizeOrganization(self?.organization),
     allowedOrgs,
-    createdAt: new Date().toISOString()
+    createdAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + SESSION_MAX_AGE_SECONDS * 1000).toISOString()
   };
 }
 
@@ -3094,14 +3225,34 @@ function getSession(req) {
   const sessionId = cookies.tb_session;
   if (!sessionId) return null;
   const memorySession = sessions.get(sessionId);
-  if (memorySession) return memorySession;
+  if (memorySession) return isSessionActive(memorySession) ? memorySession : expireSession(sessionId);
 
   const db = readDb();
   const storedSession = db.sessions?.[sessionId] || null;
-  if (storedSession) {
+  if (storedSession && isSessionActive(storedSession)) {
     sessions.set(sessionId, storedSession);
+    return storedSession;
   }
-  return storedSession;
+  if (storedSession) {
+    delete db.sessions[sessionId];
+    writeDb(db, { immediate: true });
+  }
+  return null;
+}
+
+function isSessionActive(session) {
+  const expiresAt = new Date(session?.expiresAt || 0).getTime();
+  return Number.isFinite(expiresAt) && expiresAt > Date.now();
+}
+
+function expireSession(sessionId) {
+  sessions.delete(sessionId);
+  const db = readDb();
+  if (db.sessions?.[sessionId]) {
+    delete db.sessions[sessionId];
+    writeDb(db, { immediate: true });
+  }
+  return null;
 }
 
 function parseCookies(cookieHeader) {
@@ -3123,12 +3274,54 @@ function logout(req, res) {
     }
   }
   sendJson(res, 200, { ok: true }, {
-    "Set-Cookie": "tb_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+    "Set-Cookie": buildSessionCookie("", 0)
   });
+}
+
+function buildSessionCookie(sessionId, maxAgeSeconds = SESSION_MAX_AGE_SECONDS) {
+  const secure = process.env.COOKIE_SECURE === "true" || process.env.NODE_ENV === "production";
+  return `tb_session=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure ? "; Secure" : ""}`;
+}
+
+function clientIp(req) {
+  return String(req.headers["x-forwarded-for"] || req.socket?.remoteAddress || "unknown").split(",")[0].trim();
+}
+
+function checkRateLimit(key, { max, windowMs }) {
+  const now = Date.now();
+  const record = rateBuckets.get(key);
+  if (!record || record.resetAt <= now) {
+    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+    return { ok: true, retryAfter: 0 };
+  }
+  record.count += 1;
+  if (record.count > max) {
+    return { ok: false, retryAfter: Math.ceil((record.resetAt - now) / 1000) };
+  }
+  return { ok: true, retryAfter: 0 };
+}
+
+function assertSameOrigin(req, url) {
+  if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return null;
+  const origin = req.headers.origin;
+  if (!origin) return null;
+  try {
+    const originUrl = new URL(origin);
+    const host = req.headers["x-forwarded-host"] || req.headers.host;
+    return originUrl.host === host ? null : "Запрос отклонен: неверный источник";
+  } catch {
+    return "Запрос отклонен: неверный источник";
+  }
 }
 
 function canManageClient(session, clientId) {
   return session.role === "admin" || (session.allowedOrgs || []).includes(clientId);
+}
+
+function canAccessTask(session, task) {
+  if (session.role === "admin") return true;
+  if (!task?.clientId) return false;
+  return canManageClient(session, task.clientId);
 }
 
 function isSupportTaskIntegrationConfigured() {
@@ -3305,6 +3498,12 @@ function knowledgeEmbedUrl(sourceUrl = "") {
 
 function saveKnowledgeVideo(file) {
   if (!file || !file.buffer?.length) return null;
+  assertAllowedUpload(file, {
+    kind: "video",
+    allowedExtensions: ["mp4", "webm", "mov", "m4v"],
+    allowedMimePrefixes: ["video/"],
+    maxBytes: KNOWLEDGE_VIDEO_MAX_BYTES
+  });
   if (!String(file.mimeType || "").startsWith("video/")) {
     const error = new Error("Р—Р°РіСЂСѓР·РёС‚Рµ РІРёРґРµРѕС„Р°Р№Р»");
     error.statusCode = 400;
@@ -3330,6 +3529,12 @@ function saveKnowledgeVideo(file) {
 
 function saveKnowledgeImage(file) {
   if (!file || !file.buffer?.length) return null;
+  assertAllowedUpload(file, {
+    kind: "image",
+    allowedExtensions: ["jpg", "jpeg", "png", "gif", "webp"],
+    allowedMimePrefixes: ["image/"],
+    maxBytes: KNOWLEDGE_IMAGE_MAX_BYTES
+  });
   if (!String(file.mimeType || "").startsWith("image/")) {
     const error = new Error("Загрузите файл изображения");
     error.statusCode = 400;
@@ -3470,6 +3675,10 @@ function saveTaskAttachments(files = []) {
 
   return preparedFiles.map((file, index) => {
     if (!file?.buffer?.length) return null;
+    const extension = getFileExtension(file.fileName);
+    if (["exe", "bat", "cmd", "ps1", "msi", "js", "mjs", "vbs", "scr", "com", "hta", "html", "svg"].includes(extension)) {
+      throw new Error(`Файл "${file.fileName || `file-${index + 1}`}" имеет небезопасный тип`);
+    }
     if (file.buffer.length > TASK_ATTACHMENT_MAX_BYTES) {
       throw new Error(`Файл "${file.fileName || `file-${index + 1}`}" больше 75 МБ`);
     }
@@ -3901,11 +4110,25 @@ function sendKnowledgeImage(req, res, lesson, imageId) {
 }
 
 async function handleApi(req, res, url) {
+  const rate = checkRateLimit(`api:${clientIp(req)}`, { max: MAX_API_REQUESTS_PER_MINUTE, windowMs: 60_000 });
+  if (!rate.ok) {
+    return sendJson(res, 429, { message: "Слишком много запросов, попробуйте позже" }, { "Retry-After": String(rate.retryAfter) });
+  }
+
+  const originError = assertSameOrigin(req, url);
+  if (originError && url.pathname !== "/api/payments/bepay/webhook") {
+    return sendJson(res, 403, { message: originError });
+  }
+
   if (req.method === "POST" && url.pathname === "/api/payments/bepay/webhook") {
     return handleBepayWebhook(req, res);
   }
 
   if (req.method === "POST" && url.pathname === "/api/auth/login") {
+    const loginRate = checkRateLimit(`login:${clientIp(req)}`, { max: MAX_LOGIN_ATTEMPTS, windowMs: 15 * 60_000 });
+    if (!loginRate.ok) {
+      return sendJson(res, 429, { message: "Слишком много попыток входа, попробуйте позже" }, { "Retry-After": String(loginRate.retryAfter) });
+    }
     return login(req, res);
   }
 
@@ -4071,7 +4294,7 @@ async function handleApi(req, res, url) {
     const taskId = decodeURIComponent(url.pathname.replace("/api/tasks/", "").replace("/comments", "").replace(/\/$/, ""));
     const task = db.tasks.find(item => item.id === taskId);
     if (!task) return sendJson(res, 404, { message: "Задача не найдена" });
-    if (task.clientId && !canManageClient(session, task.clientId)) {
+    if (!canAccessTask(session, task)) {
       return sendJson(res, 403, { message: "Нет доступа к этой задаче" });
     }
     try {
@@ -4089,7 +4312,7 @@ async function handleApi(req, res, url) {
     const taskId = decodeURIComponent(url.pathname.replace("/api/tasks/", "").replace("/comments", "").replace(/\/$/, ""));
     const task = db.tasks.find(item => item.id === taskId);
     if (!task) return sendJson(res, 404, { message: "Задача не найдена" });
-    if (task.clientId && !canManageClient(session, task.clientId)) {
+    if (!canAccessTask(session, task)) {
       return sendJson(res, 403, { message: "Нет доступа к этой задаче" });
     }
     try {
@@ -4110,7 +4333,7 @@ async function handleApi(req, res, url) {
     const taskId = decodeURIComponent(url.pathname.replace("/api/tasks/", "").replace("/send", "").replace(/\/$/, ""));
     const task = db.tasks.find(item => item.id === taskId);
     if (!task) return sendJson(res, 404, { message: "Задача не найдена" });
-    if (task.clientId && !canManageClient(session, task.clientId)) {
+    if (!canAccessTask(session, task)) {
       return sendJson(res, 403, { message: "Нет доступа к этой задаче" });
     }
     await trySendSupportTask(task);
@@ -4144,8 +4367,7 @@ async function handleApi(req, res, url) {
       region: url.searchParams.get("region") || "",
       status: url.searchParams.get("status") || "all"
     });
-    const workbook = analyticsToWorkbook(analytics);
-    const buffer = XLSX.write(workbook, { type: "buffer", bookType: "xlsx" });
+    const buffer = analyticsToWorkbook(analytics);
     return sendBuffer(res, 200, buffer, {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       "Content-Disposition": `attachment; filename="terminal-dashboard-${new Date().toISOString().slice(0, 10)}.xlsx"`
@@ -4453,7 +4675,7 @@ async function handleApi(req, res, url) {
 
   if (req.method === "PATCH" && url.pathname.startsWith("/api/clients/") && !url.pathname.includes("/terminals/") && url.pathname.endsWith("/billing-mode")) {
     const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace("/billing-mode", "").replace(/\/$/, ""));
-    if (session.role !== "admin" && !canManageClient(session, clientId)) {
+    if (session.role !== "admin") {
       return sendJson(res, 403, { message: "Нет доступа к этому клиенту" });
     }
 
@@ -4479,7 +4701,7 @@ async function handleApi(req, res, url) {
     if (!localClient) {
       return sendJson(res, 404, { message: "Клиент не найден" });
     }
-    if (session.role !== "admin" && !canManageClient(session, clientId) && !canManageClient(session, localClient.tms)) {
+    if (session.role !== "admin") {
       return sendJson(res, 403, { message: "Нет доступа к этому клиенту" });
     }
 
@@ -4529,7 +4751,7 @@ function serveStatic(req, res, url) {
   const filePath = path.normalize(path.join(PUBLIC_DIR, requestedPath));
   const indexPath = path.join(PUBLIC_DIR, "index.html");
 
-  if (!filePath.startsWith(PUBLIC_DIR)) {
+  if (!isPathInside(PUBLIC_DIR, filePath)) {
     res.writeHead(403);
     return res.end("Forbidden");
   }

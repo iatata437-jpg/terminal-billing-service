@@ -71,8 +71,10 @@ function createSqlStore({
     getMeta: db.prepare("SELECT value FROM meta WHERE key = ?"),
     setMeta: db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)"),
     listClients: db.prepare("SELECT data FROM clients ORDER BY rowid ASC"),
+    listClientIds: db.prepare("SELECT id FROM clients"),
     listState: db.prepare("SELECT key, value FROM app_state"),
     clearClients: db.prepare("DELETE FROM clients"),
+    deleteClient: db.prepare("DELETE FROM clients WHERE id = ?"),
     upsertClient: db.prepare(`
       INSERT OR REPLACE INTO clients (
         id, name, inn, tms, contractNumber, serviceStopped, data, updatedAt
@@ -88,10 +90,10 @@ function createSqlStore({
     const now = new Date().toISOString();
     db.exec("BEGIN IMMEDIATE");
     try {
-      statements.clearClients.run();
-
+      const nextIds = new Set();
       for (const client of normalized.clients || []) {
         const id = String(client.id || client.tms || client.name || cryptoLikeId(client));
+        nextIds.add(id);
         statements.upsertClient.run(
           id,
           String(client.name || client.legalName || ""),
@@ -102,6 +104,10 @@ function createSqlStore({
           JSON.stringify({ ...client, id }),
           now
         );
+      }
+
+      for (const row of statements.listClientIds.all()) {
+        if (!nextIds.has(row.id)) statements.deleteClient.run(row.id);
       }
 
       statements.setMeta.run("schemaVersion", "1");

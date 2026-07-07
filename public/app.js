@@ -3124,7 +3124,8 @@ async function renderDocumentPreview(doc) {
       contentHolder.innerHTML = `<iframe src="${escapeAttr(preview.source)}" title="${escapeAttr(doc.title)}"></iframe>`;
       return;
     }
-    contentHolder.innerHTML = preview.html || `<div class="empty-state">Предпросмотр пустой</div>`;
+    const previewHtml = preview.html || `<div class="empty-state">Preview is empty</div>`;
+    contentHolder.innerHTML = `<iframe class="document-preview-frame" sandbox srcdoc="${escapeAttr(previewHtml)}" title="${escapeAttr(doc.title)}"></iframe>`;
   } catch (error) {
     contentHolder.innerHTML = `<div class="empty-state error">${escapeHtml(error.message)}</div>`;
   }
