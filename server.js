@@ -1,4 +1,4 @@
-const http = require("http");
+﻿const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -65,8 +65,8 @@ const SPREADSHEET_PREVIEW_MAX_ROWS = Number(process.env.SPREADSHEET_PREVIEW_MAX_
 const SPREADSHEET_PREVIEW_MAX_COLUMNS = Number(process.env.SPREADSHEET_PREVIEW_MAX_COLUMNS || 20);
 
 const BILLING_MODES = {
-  rental: { label: "Аренда", price: 1200 },
-  service: { label: "Обслуживание", price: 450 }
+  rental: { label: "РђСЂРµРЅРґР°", price: 1200 },
+  service: { label: "РћР±СЃР»СѓР¶РёРІР°РЅРёРµ", price: 450 }
 };
 const DEFAULT_BILLING_MODE = "rental";
 const CLIENT_TERMINAL_VISIBLE_DAYS = 14;
@@ -306,7 +306,7 @@ function cleanPublicError(message = "") {
     .replace(/<[^>]*>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return text.slice(0, 500) || "Ошибка сервера";
+  return text.slice(0, 500) || "РћС€РёР±РєР° СЃРµСЂРІРµСЂР°";
 }
 
 function escapeHtml(value) {
@@ -394,7 +394,7 @@ function renderTextPreview(text, title = "") {
   return `
     <section class="generated-preview generated-preview--text">
       ${title ? `<h3>${escapeHtml(title)}</h3>` : ""}
-      <pre>${escapeHtml(text || "Нет текста для предпросмотра")}</pre>
+      <pre>${escapeHtml(text || "РќРµС‚ С‚РµРєСЃС‚Р° РґР»СЏ РїСЂРµРґРїСЂРѕСЃРјРѕС‚СЂР°")}</pre>
     </section>
   `;
 }
@@ -412,23 +412,23 @@ function renderPowerPointPreview(buffer) {
       .filter(Boolean);
     return `
       <article class="generated-slide">
-        <strong>Слайд ${index + 1}</strong>
-        ${parts.length ? parts.map(part => `<p>${escapeHtml(part)}</p>`).join("") : "<p>Текст на слайде не найден</p>"}
+        <strong>РЎР»Р°Р№Рґ ${index + 1}</strong>
+        ${parts.length ? parts.map(part => `<p>${escapeHtml(part)}</p>`).join("") : "<p>РўРµРєСЃС‚ РЅР° СЃР»Р°Р№РґРµ РЅРµ РЅР°Р№РґРµРЅ</p>"}
       </article>
     `;
   }).join("");
 
   return `
     <section class="generated-preview generated-preview--slides">
-      ${html || "<p>Не удалось прочитать слайды</p>"}
+      ${html || "<p>РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕС‡РёС‚Р°С‚СЊ СЃР»Р°Р№РґС‹</p>"}
     </section>
   `;
 }
 
 function renderSpreadsheetPreview() {
   return renderTextPreview(
-    "Предпросмотр XLS/XLSX отключен из-за уязвимой библиотеки парсинга. Файл сохранен в карточке терминала.",
-    "Табличный документ"
+    "РџСЂРµРґРїСЂРѕСЃРјРѕС‚СЂ XLS/XLSX РѕС‚РєР»СЋС‡РµРЅ РёР·-Р·Р° СѓСЏР·РІРёРјРѕР№ Р±РёР±Р»РёРѕС‚РµРєРё РїР°СЂСЃРёРЅРіР°. Р¤Р°Р№Р» СЃРѕС…СЂР°РЅРµРЅ РІ РєР°СЂС‚РѕС‡РєРµ С‚РµСЂРјРёРЅР°Р»Р°.",
+    "РўР°Р±Р»РёС‡РЅС‹Р№ РґРѕРєСѓРјРµРЅС‚"
   );
 }
 
@@ -449,7 +449,7 @@ function sanitizeGeneratedHtml(html = "") {
 
 async function buildDocumentPreview(document) {
   if (!document.fileData) {
-    return { mode: "html", html: renderTextPreview("У документа нет прикрепленного файла", document.title) };
+    return { mode: "html", html: renderTextPreview("РЈ РґРѕРєСѓРјРµРЅС‚Р° РЅРµС‚ РїСЂРёРєСЂРµРїР»РµРЅРЅРѕРіРѕ С„Р°Р№Р»Р°", document.title) };
   }
 
   const { mimeType, buffer } = parseDataUrl(document.fileData, document.fileType);
@@ -467,7 +467,7 @@ async function buildDocumentPreview(document) {
   if (extension === "docx" || type.includes("wordprocessingml")) {
     const result = await mammoth.convertToHtml({ buffer });
     result.value = sanitizeGeneratedHtml(result.value);
-    return { mode: "html", html: `<section class="generated-preview generated-preview--docx">${result.value || "<p>Документ пустой</p>"}</section>` };
+    return { mode: "html", html: `<section class="generated-preview generated-preview--docx">${result.value || "<p>Р”РѕРєСѓРјРµРЅС‚ РїСѓСЃС‚РѕР№</p>"}</section>` };
   }
 
   if (["xlsx", "xls", "ods"].includes(extension) || type.includes("spreadsheet") || type.includes("excel")) {
@@ -485,7 +485,7 @@ async function buildDocumentPreview(document) {
   return {
     mode: "html",
     html: renderTextPreview(
-      `Формат "${escapeHtml(document.fileName || document.fileType || "файл")}" не поддерживает полноценный встроенный предпросмотр. Файл сохранен в карточке терминала, скачивание в окне просмотра отключено.`,
+      `Р¤РѕСЂРјР°С‚ "${escapeHtml(document.fileName || document.fileType || "С„Р°Р№Р»")}" РЅРµ РїРѕРґРґРµСЂР¶РёРІР°РµС‚ РїРѕР»РЅРѕС†РµРЅРЅС‹Р№ РІСЃС‚СЂРѕРµРЅРЅС‹Р№ РїСЂРµРґРїСЂРѕСЃРјРѕС‚СЂ. Р¤Р°Р№Р» СЃРѕС…СЂР°РЅРµРЅ РІ РєР°СЂС‚РѕС‡РєРµ С‚РµСЂРјРёРЅР°Р»Р°, СЃРєР°С‡РёРІР°РЅРёРµ РІ РѕРєРЅРµ РїСЂРѕСЃРјРѕС‚СЂР° РѕС‚РєР»СЋС‡РµРЅРѕ.`,
       document.title
     )
   };
@@ -632,22 +632,22 @@ function fileSignature(buffer = Buffer.alloc(0)) {
 function assertAllowedUpload(file, { kind = "file", allowedExtensions = [], allowedMimePrefixes = [], maxBytes = TASK_ATTACHMENT_MAX_BYTES } = {}) {
   if (!file?.buffer?.length) return;
   if (file.buffer.length > maxBytes) {
-    throw new Error(`Файл "${file.fileName || "file"}" больше ${Math.round(maxBytes / 1024 / 1024)} МБ`);
+    throw new Error(`Р¤Р°Р№Р» "${file.fileName || "file"}" Р±РѕР»СЊС€Рµ ${Math.round(maxBytes / 1024 / 1024)} РњР‘`);
   }
   const extension = getFileExtension(file.fileName);
   const mimeType = String(file.mimeType || "").toLowerCase();
   if (allowedExtensions.length && !allowedExtensions.includes(extension)) {
-    throw new Error(`Недопустимый тип файла "${file.fileName || "file"}"`);
+    throw new Error(`РќРµРґРѕРїСѓСЃС‚РёРјС‹Р№ С‚РёРї С„Р°Р№Р»Р° "${file.fileName || "file"}"`);
   }
   if (allowedMimePrefixes.length && !allowedMimePrefixes.some(prefix => mimeType.startsWith(prefix))) {
-    throw new Error(`Недопустимый MIME-тип файла "${file.fileName || "file"}"`);
+    throw new Error(`РќРµРґРѕРїСѓСЃС‚РёРјС‹Р№ MIME-С‚РёРї С„Р°Р№Р»Р° "${file.fileName || "file"}"`);
   }
   const signature = fileSignature(file.buffer);
   if (kind === "image" && !["png", "jpg", "gif", "webp"].includes(signature)) {
-    throw new Error(`Файл "${file.fileName || "file"}" не похож на изображение`);
+    throw new Error(`Р¤Р°Р№Р» "${file.fileName || "file"}" РЅРµ РїРѕС…РѕР¶ РЅР° РёР·РѕР±СЂР°Р¶РµРЅРёРµ`);
   }
   if (kind === "video" && !["mp4", "unknown"].includes(signature)) {
-    throw new Error(`Файл "${file.fileName || "file"}" не похож на видео`);
+    throw new Error(`Р¤Р°Р№Р» "${file.fileName || "file"}" РЅРµ РїРѕС…РѕР¶ РЅР° РІРёРґРµРѕ`);
   }
 }
 
@@ -718,7 +718,7 @@ async function fetchVendotekClients(force = false) {
       ok: true,
       source: "vendotek",
       cachedUntil: new Date(Date.now() + CACHE_TTL_MS).toISOString(),
-      message: `Данные загружены из Vendotek: ${clients.length} клиент(ов)`
+      message: `Р”Р°РЅРЅС‹Рµ Р·Р°РіСЂСѓР¶РµРЅС‹ РёР· Vendotek: ${clients.length} РєР»РёРµРЅС‚(РѕРІ)`
     };
     vendotekCache.clients = clients;
     vendotekCache.sync = sync;
@@ -733,7 +733,7 @@ async function fetchVendotekClients(force = false) {
         sync: {
           ok: false,
           source: "vendotek-cache",
-          message: `Vendotek недоступен, показан последний кэш. ${error.message}`
+          message: `Vendotek РЅРµРґРѕСЃС‚СѓРїРµРЅ, РїРѕРєР°Р·Р°РЅ РїРѕСЃР»РµРґРЅРёР№ РєСЌС€. ${error.message}`
         }
       };
     }
@@ -796,7 +796,7 @@ function getCachedVendotekClients(db = readDb()) {
       sync: {
         ...(vendotekCache.sync || {}),
         source: "vendotek-cache",
-        message: "Показаны последние данные Vendotek. Обновление выполняется в фоне."
+        message: "РџРѕРєР°Р·Р°РЅС‹ РїРѕСЃР»РµРґРЅРёРµ РґР°РЅРЅС‹Рµ Vendotek. РћР±РЅРѕРІР»РµРЅРёРµ РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ РІ С„РѕРЅРµ."
       }
     };
   }
@@ -809,7 +809,7 @@ function getCachedVendotekClients(db = readDb()) {
         ...(snapshot.sync || {}),
         source: "vendotek-snapshot",
         cachedAt: snapshot.cachedAt,
-        message: `Показан последний снимок Vendotek от ${new Date(snapshot.cachedAt).toLocaleString("ru-RU")}. Обновление выполняется в фоне.`
+        message: `РџРѕРєР°Р·Р°РЅ РїРѕСЃР»РµРґРЅРёР№ СЃРЅРёРјРѕРє Vendotek РѕС‚ ${new Date(snapshot.cachedAt).toLocaleString("ru-RU")}. РћР±РЅРѕРІР»РµРЅРёРµ РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ РІ С„РѕРЅРµ.`
       }
     };
   }
@@ -848,7 +848,7 @@ function readDashboardAnalyticsSnapshot(db = readDb(), filters = {}) {
       ...(snapshot.analytics.sync || {}),
       source: "dashboard-cache",
       cachedAt: snapshot.cachedAt,
-      message: `Показан последний dashboard от ${new Date(snapshot.cachedAt).toLocaleString("ru-RU")}. Обновление выполняется в фоне.`
+      message: `РџРѕРєР°Р·Р°РЅ РїРѕСЃР»РµРґРЅРёР№ dashboard РѕС‚ ${new Date(snapshot.cachedAt).toLocaleString("ru-RU")}. РћР±РЅРѕРІР»РµРЅРёРµ РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ РІ С„РѕРЅРµ.`
     }
   };
 }
@@ -886,19 +886,19 @@ async function fetchVendotekClientByOrg(orgName, force = false) {
 }
 
 const TERMINAL_STATUS_DEFS = [
-  { key: "online", label: "В сети", shortLabel: "В сети", color: "#16a34a" },
-  { key: "error", label: "С ошибкой", shortLabel: "Ошибка", color: "#f97316" },
-  { key: "offline_recent", label: "До 24 часов", shortLabel: "До 24ч", color: "#facc15" },
-  { key: "offline_long", label: "Не в сети", shortLabel: "Не в сети", color: "#ef4444" },
-  { key: "offline_stale", label: "Более 1 месяца", shortLabel: "> 1 мес.", color: "#7f1d1d" }
+  { key: "online", label: "Р’ СЃРµС‚Рё", shortLabel: "Р’ СЃРµС‚Рё", color: "#16a34a" },
+  { key: "error", label: "РЎ РѕС€РёР±РєРѕР№", shortLabel: "РћС€РёР±РєР°", color: "#f97316" },
+  { key: "offline_recent", label: "Р”Рѕ 24 С‡Р°СЃРѕРІ", shortLabel: "Р”Рѕ 24С‡", color: "#facc15" },
+  { key: "offline_long", label: "РќРµ РІ СЃРµС‚Рё", shortLabel: "РќРµ РІ СЃРµС‚Рё", color: "#ef4444" },
+  { key: "offline_stale", label: "Р‘РѕР»РµРµ 1 РјРµСЃСЏС†Р°", shortLabel: "> 1 РјРµСЃ.", color: "#7f1d1d" }
 ];
 
 function terminalClientName(client) {
-  return client.name || client.legalName || client.orgCode || client.id || "Клиент";
+  return client.name || client.legalName || client.orgCode || client.id || "РљР»РёРµРЅС‚";
 }
 
 function clientRegion(client, terminal = {}) {
-  return terminal.city || client.city || terminal.address || client.address || "Не указан";
+  return terminal.city || client.city || terminal.address || client.address || "РќРµ СѓРєР°Р·Р°РЅ";
 }
 
 function makePercent(value, total, digits = 1) {
@@ -1032,8 +1032,8 @@ function buildAutoVmcSupportTask(record, detectedItem) {
   const terminalRef = terminal.serialNumber || terminal.tid || terminal.terminalNumber || terminal.id || record.serialNumber || record.terminalId || "";
   return {
     id: `task-${crypto.randomUUID()}`,
-    title: "Ошибка VMC",
-    description: `Добрый день, просьба проверить терминал ${terminalRef}`,
+    title: "РћС€РёР±РєР° VMC",
+    description: `Р”РѕР±СЂС‹Р№ РґРµРЅСЊ, РїСЂРѕСЃСЊР±Р° РїСЂРѕРІРµСЂРёС‚СЊ С‚РµСЂРјРёРЅР°Р» ${terminalRef}`,
     clientId: client?.id || record.clientId || "",
     clientName: client?.name || record.clientName || "",
     terminalRef,
@@ -1110,8 +1110,8 @@ async function escalateVmcToSupport(db, record, detectedItem) {
 
   if (task.status === "sent") {
     addNotification(db, {
-      title: "Поставлена задача VMC",
-      message: `По терминалу ${task.terminalRef} поставлена задача VMC`,
+      title: "РџРѕСЃС‚Р°РІР»РµРЅР° Р·Р°РґР°С‡Р° VMC",
+      message: `РџРѕ С‚РµСЂРјРёРЅР°Р»Сѓ ${task.terminalRef} РїРѕСЃС‚Р°РІР»РµРЅР° Р·Р°РґР°С‡Р° VMC`,
       taskId: task.id,
       externalId: task.externalId,
       terminalRef: task.terminalRef
@@ -1286,7 +1286,7 @@ function buildStatusBreakdown(clients, terminals, total) {
       }
       if (item.status === "error") {
         existing.terminalErrors.push({
-          serialNumber: serial || "не указан",
+          serialNumber: serial || "РЅРµ СѓРєР°Р·Р°РЅ",
           errors: (item.errorDetails || []).length
             ? item.errorDetails
             : (item.errorTags || []).map(tag => ({ code: tag, status: "error", text: tag, module: tag }))
@@ -1599,7 +1599,7 @@ function buildCachedTerminalAnalytics(db, filters = {}) {
   const sync = {
     ok: false,
     source: "vendotek-empty-cache",
-    message: "Vendotek обновляется в фоне. Последний снимок еще не создан, повторите обновление через несколько секунд."
+    message: "Vendotek РѕР±РЅРѕРІР»СЏРµС‚СЃСЏ РІ С„РѕРЅРµ. РџРѕСЃР»РµРґРЅРёР№ СЃРЅРёРјРѕРє РµС‰Рµ РЅРµ СЃРѕР·РґР°РЅ, РїРѕРІС‚РѕСЂРёС‚Рµ РѕР±РЅРѕРІР»РµРЅРёРµ С‡РµСЂРµР· РЅРµСЃРєРѕР»СЊРєРѕ СЃРµРєСѓРЅРґ."
   };
   return {
     analytics: buildTerminalAnalyticsPayload(db, [], sync, filters),
@@ -1654,7 +1654,7 @@ async function fetchDashboardAnalyticsFast(db, force = false, filters = {}) {
       cached.analytics.sync = {
         ...(cached.analytics.sync || {}),
         ok: false,
-        message: `Vendotek временно не ответил. Показаны последние сохраненные данные. ${error.message}`
+        message: `Vendotek РІСЂРµРјРµРЅРЅРѕ РЅРµ РѕС‚РІРµС‚РёР». РџРѕРєР°Р·Р°РЅС‹ РїРѕСЃР»РµРґРЅРёРµ СЃРѕС…СЂР°РЅРµРЅРЅС‹Рµ РґР°РЅРЅС‹Рµ. ${error.message}`
       };
       return cached;
     }
@@ -1846,14 +1846,14 @@ function getCachedTerminalStats(db, error) {
   if (!cache || !Number(cache.total || 0)) return null;
   const updatedAt = cache.updatedAt
     ? new Date(cache.updatedAt).toLocaleString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit", day: "2-digit", month: "2-digit", year: "numeric" })
-    : "неизвестно";
+    : "РЅРµРёР·РІРµСЃС‚РЅРѕ";
   return {
     ...terminalStatsPayload(cache),
     sync: {
       ok: true,
       warning: true,
       source: "vendotek-cache",
-      message: `Vendotek временно недоступен. Показаны последние сохранённые статусы от ${updatedAt}. ${error?.message || ""}`.trim()
+      message: `Vendotek РІСЂРµРјРµРЅРЅРѕ РЅРµРґРѕСЃС‚СѓРїРµРЅ. РџРѕРєР°Р·Р°РЅС‹ РїРѕСЃР»РµРґРЅРёРµ СЃРѕС…СЂР°РЅС‘РЅРЅС‹Рµ СЃС‚Р°С‚СѓСЃС‹ РѕС‚ ${updatedAt}. ${error?.message || ""}`.trim()
     }
   };
 }
@@ -1994,7 +1994,7 @@ async function loadClients(db, session, options = {}) {
     sync: {
       ok: true,
       source: "local",
-      message: `Локальная база клиентов: ${buildLocalClients(db, session).length} карточк(и). Терминалы клиента загружаются при входе в карточку.`
+      message: `Р›РѕРєР°Р»СЊРЅР°СЏ Р±Р°Р·Р° РєР»РёРµРЅС‚РѕРІ: ${buildLocalClients(db, session).length} РєР°СЂС‚РѕС‡Рє(Рё). РўРµСЂРјРёРЅР°Р»С‹ РєР»РёРµРЅС‚Р° Р·Р°РіСЂСѓР¶Р°СЋС‚СЃСЏ РїСЂРё РІС…РѕРґРµ РІ РєР°СЂС‚РѕС‡РєСѓ.`
     }
   };
 }
@@ -2060,7 +2060,7 @@ function clientSummary(client, period = getPeriod()) {
   return {
     ...client,
     billingMode: "per-terminal",
-    billingLabel: "По терминалам",
+    billingLabel: "РџРѕ С‚РµСЂРјРёРЅР°Р»Р°Рј",
     rate: 0,
     rentalTerminals,
     serviceTerminals,
@@ -2108,7 +2108,7 @@ async function buildDashboard(db, session, options = {}) {
       ok: false,
       warning: true,
       source: "vendotek",
-      message: `Не удалось загрузить статистику терминалов Vendotek. ${error.message}`
+      message: `РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ СЃС‚Р°С‚РёСЃС‚РёРєСѓ С‚РµСЂРјРёРЅР°Р»РѕРІ Vendotek. ${error.message}`
     };
     const cachedStats = getCachedTerminalStats(db, error);
     if (cachedStats) {
@@ -2208,12 +2208,12 @@ function saveLinkedClient(db, body, vendotekOrganizations) {
   const tms = String(body.tms || body.vendotekOrg || "").trim();
 
   if (!inn || !name || !tms) {
-    throw new Error("Заполните ИНН, наименование и привязку к Vendotek/TMS");
+    throw new Error("Р—Р°РїРѕР»РЅРёС‚Рµ РРќРќ, РЅР°РёРјРµРЅРѕРІР°РЅРёРµ Рё РїСЂРёРІСЏР·РєСѓ Рє Vendotek/TMS");
   }
 
   const vendotekOrg = vendotekOrganizations.find(org => org.name === tms || org.id === tms);
   if (!vendotekOrg) {
-    throw new Error("Выбранный TMS не найден в Vendotek");
+    throw new Error("Р’С‹Р±СЂР°РЅРЅС‹Р№ TMS РЅРµ РЅР°Р№РґРµРЅ РІ Vendotek");
   }
 
   const client = ensureLocalClient(db, vendotekOrg.name, name);
@@ -2272,7 +2272,7 @@ function renameClientReferences(db, oldId, newId) {
 function updateLinkedClient(db, clientId, body, vendotekOrganizations) {
   const client = db.clients.find(item => item.id === clientId);
   if (!client) {
-    throw new Error("Клиент не найден");
+    throw new Error("РљР»РёРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ");
   }
 
   const inn = String(body.inn || "").trim();
@@ -2283,17 +2283,17 @@ function updateLinkedClient(db, clientId, body, vendotekOrganizations) {
   const tms = String(body.tms || body.vendotekOrg || "").trim();
 
   if (!inn || !name || !tms) {
-    throw new Error("Заполните ИНН, наименование и привязку к Vendotek/TMS");
+    throw new Error("Р—Р°РїРѕР»РЅРёС‚Рµ РРќРќ, РЅР°РёРјРµРЅРѕРІР°РЅРёРµ Рё РїСЂРёРІСЏР·РєСѓ Рє Vendotek/TMS");
   }
 
   const vendotekOrg = vendotekOrganizations.find(org => org.name === tms || org.id === tms);
   if (!vendotekOrg) {
-    throw new Error("Выбранный TMS не найден в Vendotek");
+    throw new Error("Р’С‹Р±СЂР°РЅРЅС‹Р№ TMS РЅРµ РЅР°Р№РґРµРЅ РІ Vendotek");
   }
 
   const newId = vendotekOrg.name;
   if (newId !== clientId && db.clients.some(item => item.id === newId)) {
-    throw new Error("К этому TMS уже привязана другая карточка клиента");
+    throw new Error("Рљ СЌС‚РѕРјСѓ TMS СѓР¶Рµ РїСЂРёРІСЏР·Р°РЅР° РґСЂСѓРіР°СЏ РєР°СЂС‚РѕС‡РєР° РєР»РёРµРЅС‚Р°");
   }
 
   renameClientReferences(db, clientId, newId);
@@ -2337,7 +2337,7 @@ function addTerminalDocument(db, body) {
   const fileData = String(body.fileData || "").trim();
 
   if (!clientId || !terminalId || !title) {
-    throw new Error("Укажите клиента, терминал и название документа");
+    throw new Error("РЈРєР°Р¶РёС‚Рµ РєР»РёРµРЅС‚Р°, С‚РµСЂРјРёРЅР°Р» Рё РЅР°Р·РІР°РЅРёРµ РґРѕРєСѓРјРµРЅС‚Р°");
   }
 
   const document = {
@@ -2393,10 +2393,10 @@ function deleteLocalClient(db, clientId) {
 async function loadClientTerminalsFromVendotek(db, session, clientId, options = {}) {
   const localClient = db.clients.find(client => client.id === clientId);
   if (!localClient) {
-    throw new Error("Клиент не найден в локальной базе");
+    throw new Error("РљР»РёРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ РІ Р»РѕРєР°Р»СЊРЅРѕР№ Р±Р°Р·Рµ");
   }
   if (!canManageClient(session, localClient.id) && !canManageClient(session, localClient.tms)) {
-    const error = new Error("Нет доступа к этому клиенту");
+    const error = new Error("РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕРјСѓ РєР»РёРµРЅС‚Сѓ");
     error.statusCode = 403;
     throw error;
   }
@@ -2607,10 +2607,10 @@ async function findVendotekVendStartMinId(api, tms, range) {
 async function fetchClientTransactionsForSelectedRange(db, session, clientId, options = {}) {
   const localClient = db.clients.find(client => client.id === clientId);
   if (!localClient) {
-    throw new Error("РљР»РёРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ РІ Р»РѕРєР°Р»СЊРЅРѕР№ Р±Р°Р·Рµ");
+    throw new Error("Р С™Р В»Р С‘Р ВµР Р…РЎвЂљ Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р… Р Р† Р В»Р С•Р С”Р В°Р В»РЎРЉР Р…Р С•Р в„– Р В±Р В°Р В·Р Вµ");
   }
   if (!canManageClient(session, localClient.id) && !canManageClient(session, localClient.tms)) {
-    const error = new Error("РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕРјСѓ РєР»РёРµРЅС‚Сѓ");
+    const error = new Error("Р СњР ВµРЎвЂљ Р Т‘Р С•РЎРѓРЎвЂљРЎС“Р С—Р В° Р С” РЎРЊРЎвЂљР С•Р СРЎС“ Р С”Р В»Р С‘Р ВµР Р…РЎвЂљРЎС“");
     error.statusCode = 403;
     throw error;
   }
@@ -2686,10 +2686,10 @@ async function fetchClientTransactionsForSelectedRange(db, session, clientId, op
 async function syncClientTransactionsFromVendotek(db, session, clientId, options = {}) {
   const localClient = db.clients.find(client => client.id === clientId);
   if (!localClient) {
-    throw new Error("Клиент не найден в локальной базе");
+    throw new Error("РљР»РёРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ РІ Р»РѕРєР°Р»СЊРЅРѕР№ Р±Р°Р·Рµ");
   }
   if (!canManageClient(session, localClient.id) && !canManageClient(session, localClient.tms)) {
-    const error = new Error("Нет доступа к этому клиенту");
+    const error = new Error("РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕРјСѓ РєР»РёРµРЅС‚Сѓ");
     error.statusCode = 403;
     throw error;
   }
@@ -2776,7 +2776,7 @@ async function syncClientTransactionsFromVendotek(db, session, clientId, options
 
 async function disableTerminalPaymentsInVendotek(db, session, clientId, terminalId) {
   if (session.role !== "admin") {
-    const error = new Error("Отключать платежный терминал может только админ");
+    const error = new Error("РћС‚РєР»СЋС‡Р°С‚СЊ РїР»Р°С‚РµР¶РЅС‹Р№ С‚РµСЂРјРёРЅР°Р» РјРѕР¶РµС‚ С‚РѕР»СЊРєРѕ Р°РґРјРёРЅ");
     error.statusCode = 403;
     throw error;
   }
@@ -2784,7 +2784,7 @@ async function disableTerminalPaymentsInVendotek(db, session, clientId, terminal
   const client = await loadClientTerminalsFromVendotek(db, session, clientId, { force: true });
   const terminal = client.terminals.find(item => item.id === terminalId || item.unitId === terminalId || item.serialNumber === terminalId);
   if (!terminal) {
-    const error = new Error("Терминал не найден у выбранного клиента");
+    const error = new Error("РўРµСЂРјРёРЅР°Р» РЅРµ РЅР°Р№РґРµРЅ Сѓ РІС‹Р±СЂР°РЅРЅРѕРіРѕ РєР»РёРµРЅС‚Р°");
     error.statusCode = 404;
     throw error;
   }
@@ -2907,6 +2907,264 @@ function applyQrPaymentStatus(db, qrPayment, statusPayload = {}) {
   return qrPayment;
 }
 
+
+const REPORT_ACCESS_MESSAGE = "Для данного терминала выгрузка отчетов невозможна.";
+const REPORT_DATE_MESSAGE = "Дата указана некорректно. Значение должно быть не позже текущей даты и времени.";
+
+function normalizeReportTerminalKey(value) {
+  return String(value ?? "").trim().replace(/\s+/g, "").toLowerCase();
+}
+
+function collectReportTerminalKeys(source = {}) {
+  if (!source || typeof source !== "object") return [];
+  const raw = source.raw && typeof source.raw === "object" ? source.raw : {};
+  const keys = [
+    "terminalNumber", "terminal_number", "terminalNo", "terminal", "terminalId", "terminal_id",
+    "unitId", "unit_id", "tid", "TID", "serial", "serialNumber", "serial_number",
+    "serialNo", "sn", "number", "id", "terminalName", "vendotekId", "externalId"
+  ];
+  const values = [];
+  for (const key of keys) values.push(source[key], raw[key]);
+  return [...new Set(values.map(normalizeReportTerminalKey).filter(Boolean))];
+}
+
+function reportTerminalMatches(source, terminalKey) {
+  return collectReportTerminalKeys(source).includes(terminalKey);
+}
+
+function findReportTerminalAccess(db, terminalNumber) {
+  const terminalKey = normalizeReportTerminalKey(terminalNumber);
+  if (!terminalKey) return null;
+
+  for (const listName of ["reportAllowedTerminals", "allowedReportTerminals", "reportTerminals"]) {
+    const list = Array.isArray(db[listName]) ? db[listName] : [];
+    for (const terminal of list) {
+      if (reportTerminalMatches(terminal, terminalKey)) return { client: null, terminal, entry: null };
+    }
+  }
+
+  const clients = Array.isArray(db.clients) ? db.clients : [];
+  for (const client of clients) {
+    const entries = getClientTerminalBillingEntries(db, client.id, Infinity);
+    for (const entry of entries) {
+      const terminal = entry.terminal || entry;
+      if (reportTerminalMatches(entry, terminalKey) || reportTerminalMatches(terminal, terminalKey)) {
+        return { client, terminal, entry };
+      }
+    }
+    for (const listName of ["terminals", "cachedTerminals", "terminalDetails", "vendotekTerminals"]) {
+      const list = Array.isArray(client[listName]) ? client[listName] : [];
+      for (const terminal of list) {
+        if (reportTerminalMatches(terminal, terminalKey)) return { client, terminal, entry: null };
+      }
+    }
+  }
+  return null;
+}
+
+function parseReportDateFrom(url) {
+  const raw = url.searchParams.get("dateFrom");
+  const date = raw ? new Date(raw) : null;
+  if (!raw || !date || Number.isNaN(date.getTime()) || date.getTime() > Date.now()) return null;
+  return date;
+}
+
+function getReportTransactionTime(transaction = {}) {
+  const raw = transaction.raw && typeof transaction.raw === "object" ? transaction.raw : {};
+  const value = transaction.occurredAt || transaction.transactionDate || transaction.date || transaction.createdAt ||
+    transaction.time || raw.occurredAt || raw.transactionDate || raw.date || raw.createdAt || raw.time || raw.created_at;
+  const time = Date.parse(value || "");
+  return Number.isFinite(time) ? time : 0;
+}
+
+function reportTransactionMatchesTerminal(transaction, terminalKey) {
+  if (reportTerminalMatches(transaction, terminalKey)) return true;
+  if (transaction.raw && reportTerminalMatches(transaction.raw, terminalKey)) return true;
+  if (transaction.terminal && reportTerminalMatches(transaction.terminal, terminalKey)) return true;
+  return false;
+}
+
+function normalizeReportStatus(transaction = {}) {
+  const raw = transaction.raw && typeof transaction.raw === "object" ? transaction.raw : {};
+  const status = String(transaction.status || transaction.state || raw.status || raw.state || raw.responseCode || raw.response_code || "").toLowerCase();
+  if (["approved", "success", "successful", "ok", "00"].includes(status)) return "SUCCESS";
+  if (["cancelled", "canceled", "reversed", "refund"].includes(status)) return "CANCELLED";
+  if (["declined", "failed", "error"].includes(status)) return "FAILED";
+  return status ? status.toUpperCase() : "SUCCESS";
+}
+
+function normalizeReportPaymentType(transaction = {}) {
+  const raw = transaction.raw && typeof transaction.raw === "object" ? transaction.raw : {};
+  const value = String(transaction.paymentType || transaction.paymentMethod || transaction.method || raw.paymentType || raw.paymentMethod || raw.method || raw.payment_type || "").toLowerCase();
+  if (value.includes("qr")) return "QR";
+  if (value.includes("cash") || value.includes("РЅР°Р»")) return "CASH";
+  if (value.includes("card") || value.includes("РєР°СЂ")) return "CARD";
+  if (Number(transaction.cashAmount || raw.cashAmount || raw.cash_amount || 0) > 0) return "CASH";
+  return "CARD";
+}
+
+function mapReportTransaction(transaction = {}) {
+  const raw = transaction.raw && typeof transaction.raw === "object" ? transaction.raw : {};
+  const time = getReportTransactionTime(transaction);
+  return {
+    transactionDate: time ? new Date(time).toISOString().replace(".000Z", "") : null,
+    status: normalizeReportStatus(transaction),
+    amount: Number(transaction.amount ?? raw.amount ?? 0),
+    paymentType: normalizeReportPaymentType(transaction),
+    productCode: String(transaction.productCode ?? raw.productCode ?? raw.product_code ?? ""),
+    responseCode: String(transaction.responseCode ?? raw.responseCode ?? raw.response_code ?? ""),
+    bankId: Number(transaction.bankId ?? raw.bankId ?? raw.bank_id ?? 0)
+  };
+}
+
+async function loadReportTransactions(db, session, clientId, range) {
+  if (!session || !clientId) return [];
+  try {
+    const loaded = await fetchClientTransactionsForSelectedRange(db, session, clientId, {
+      from: range.from,
+      to: range.to,
+      fromValue: range.from.toISOString(),
+      toValue: range.to.toISOString()
+    });
+    if (Array.isArray(loaded)) return loaded;
+    if (Array.isArray(loaded?.transactions)) return loaded.transactions;
+    if (Array.isArray(loaded?.items)) return loaded.items;
+  } catch (error) {
+    console.warn("Report API failed to refresh transactions:", error.message);
+  }
+  return [];
+}
+
+function getCachedReportTransactions(db, client, terminal) {
+  return [
+    ...(Array.isArray(db.transactions) ? db.transactions : []),
+    ...(Array.isArray(db.receipts) ? db.receipts : []),
+    ...(Array.isArray(client?.transactions) ? client.transactions : []),
+    ...(Array.isArray(client?.receipts) ? client.receipts : []),
+    ...(Array.isArray(terminal?.transactions) ? terminal.transactions : []),
+    ...(Array.isArray(terminal?.receipts) ? terminal.receipts : [])
+  ];
+}
+
+async function handleTerminalReportApi(req, res, url) {
+  const match = url.pathname.match(/^\/api\/v1\/report\/([^/]+)\/?$/);
+  if (!match) return false;
+
+  const terminalNumber = decodeURIComponent(match[1] || "");
+  const dateFrom = parseReportDateFrom(url);
+  if (!dateFrom) {
+    sendJson(res, 400, { code: "REPORT002", message: REPORT_DATE_MESSAGE, error: REPORT_DATE_MESSAGE });
+    return true;
+  }
+
+  const db = readDb();
+  const access = findReportTerminalAccess(db, terminalNumber);
+  if (!access) {
+    sendJson(res, 400, { code: "REPORT001", message: REPORT_ACCESS_MESSAGE, error: REPORT_ACCESS_MESSAGE });
+    return true;
+  }
+
+  const terminalKey = normalizeReportTerminalKey(terminalNumber);
+  const range = { from: dateFrom, to: new Date() };
+  const fresh = await loadReportTransactions(db, getSession(req), access.client?.id, range);
+  const cached = getCachedReportTransactions(db, access.client, access.terminal);
+  const seen = new Set();
+  const transactions = [...fresh, ...cached]
+    .filter((transaction) => reportTransactionMatchesTerminal(transaction, terminalKey))
+    .filter((transaction) => {
+      const time = getReportTransactionTime(transaction);
+      return time >= range.from.getTime() && time <= range.to.getTime();
+    })
+    .sort((a, b) => getReportTransactionTime(a) - getReportTransactionTime(b))
+    .map(mapReportTransaction)
+    .filter((transaction) => {
+      const key = JSON.stringify(transaction);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+
+  sendJson(res, 200, { transactions });
+  return true;
+}
+
+function buildTransactionReport(transactions, range) {
+  const totals = transactions.reduce((acc, transaction) => {
+    acc.count += 1;
+    acc.amount += Number(transaction.amount || 0);
+    acc.cash += Number(transaction.cashAmount || 0);
+    acc.cashless += Number(transaction.cashlessAmount || 0);
+    if (transaction.status === "approved") acc.approved += 1;
+    if (transaction.status === "cancelled") acc.cancelled += 1;
+    if (transaction.status === "declined") acc.declined += 1;
+    return acc;
+  }, { count: 0, amount: 0, cash: 0, cashless: 0, approved: 0, cancelled: 0, declined: 0 });
+
+  const byTerminal = Array.from(transactions.reduce((map, transaction) => {
+    const key = transaction.unitId || transaction.terminalName || "unknown";
+    const row = map.get(key) || {
+      unitId: key,
+      terminalName: transaction.terminalName || key,
+      serialNumber: transaction.serialNumber || "",
+      count: 0,
+      amount: 0
+    };
+    row.count += 1;
+    row.amount += Number(transaction.amount || 0);
+    map.set(key, row);
+    return map;
+  }, new Map()).values()).sort((a, b) => b.amount - a.amount);
+
+  return {
+    period: { from: range.fromValue, to: range.toValue },
+    totals,
+    byTerminal
+  };
+}
+
+function findQrPayment(db, transactionId) {
+  return db.qrPayments.find(payment =>
+    payment.id === transactionId ||
+    payment.transactionId === transactionId ||
+    payment.userGuid === transactionId ||
+    payment.bankTransactionId === transactionId
+  );
+}
+
+function isSuccessfulQrStatus(status) {
+  const normalized = String(status || "").toLowerCase();
+  return status === 50
+    || normalized === "50"
+    || normalized === "success"
+    || normalized === "paid"
+    || normalized === "processed"
+    || normalized === "approved";
+}
+
+function applyQrPaymentStatus(db, qrPayment, statusPayload = {}) {
+  const nextStatus = statusPayload.status ?? statusPayload.statusType ?? qrPayment.status;
+  const nextStatusName = statusPayload.status_name || statusPayload.statusName || statusPayload.statusNameText || qrPayment.statusName;
+
+  qrPayment.status = nextStatus;
+  qrPayment.statusName = nextStatusName;
+  qrPayment.bankTransactionId = statusPayload.bank_transaction_id
+    || statusPayload.bankTransactionId
+    || statusPayload.transaction_id
+    || statusPayload.transactionId
+    || statusPayload.uuid
+    || qrPayment.bankTransactionId
+    || "";
+  qrPayment.gatewayStatusPayload = statusPayload;
+  qrPayment.updatedAt = new Date().toISOString();
+
+  if (isSuccessfulQrStatus(qrPayment.status) || isSuccessfulQrStatus(qrPayment.statusName)) {
+    addProcessedQrPayment(db, qrPayment, statusPayload);
+  }
+
+  return qrPayment;
+}
+
+
 function addProcessedQrPayment(db, qrPayment, webhookPayload = {}) {
   const client = ensureLocalClient(db, qrPayment.clientId, qrPayment.clientName);
   const provider = qrPayment.provider || "qr";
@@ -2930,7 +3188,7 @@ function addProcessedQrPayment(db, qrPayment, webhookPayload = {}) {
 
 function setClientBillingMode(db, clientId, mode) {
   if (!BILLING_MODES[mode]) {
-    throw new Error("Некорректный тип обслуживания");
+    throw new Error("РќРµРєРѕСЂСЂРµРєС‚РЅС‹Р№ С‚РёРї РѕР±СЃР»СѓР¶РёРІР°РЅРёСЏ");
   }
   db.billingModes[clientId] = mode;
   return mode;
@@ -2942,7 +3200,7 @@ async function login(req, res) {
   const password = String(body.password || "");
 
   if (!email || !password) {
-    return sendJson(res, 400, { message: "Введите логин и пароль" });
+    return sendJson(res, 400, { message: "Р’РІРµРґРёС‚Рµ Р»РѕРіРёРЅ Рё РїР°СЂРѕР»СЊ" });
   }
 
   let auth;
@@ -2951,7 +3209,7 @@ async function login(req, res) {
   if (isAdmin && adminPassword && password === adminPassword) {
     auth = {
       self: {
-        name: "Администратор",
+        name: "РђРґРјРёРЅРёСЃС‚СЂР°С‚РѕСЂ",
         organization: null
       },
       env: {
@@ -2983,7 +3241,7 @@ async function createQrPayment(req, res, session, clientId) {
     return sendJson(res, 404, { message: "Client not found" });
   }
   if (client.serviceStopped) {
-    return sendJson(res, 400, { message: "Клиент снят с обслуживания, начисления отключены" });
+    return sendJson(res, 400, { message: "РљР»РёРµРЅС‚ СЃРЅСЏС‚ СЃ РѕР±СЃР»СѓР¶РёРІР°РЅРёСЏ, РЅР°С‡РёСЃР»РµРЅРёСЏ РѕС‚РєР»СЋС‡РµРЅС‹" });
   }
   if (client.balance <= 0) {
     return sendJson(res, 400, { message: "Client has no unpaid balance" });
@@ -3084,22 +3342,22 @@ async function handleBepayWebhook(req, res) {
   const providedSecret = req.headers[headerName.toLowerCase()];
 
   if (!expectedSecret) {
-    return sendJson(res, 503, { message: "Webhook BePay не настроен: отсутствует секрет проверки" });
+    return sendJson(res, 503, { message: "Webhook BePay РЅРµ РЅР°СЃС‚СЂРѕРµРЅ: РѕС‚СЃСѓС‚СЃС‚РІСѓРµС‚ СЃРµРєСЂРµС‚ РїСЂРѕРІРµСЂРєРё" });
   }
 
   if (providedSecret !== expectedSecret) {
-    return sendJson(res, 401, { message: "Неверный ключ webhook" });
+    return sendJson(res, 401, { message: "РќРµРІРµСЂРЅС‹Р№ РєР»СЋС‡ webhook" });
   }
 
   const body = await collectBody(req);
   const transactionId = body.qr_transaction_id || body.qrTransactionId || body.uuid || body.user_guid || body.userGuid || body.transactionId;
   if (!transactionId) {
-    return sendJson(res, 400, { message: "Не указан transactionId" });
+    return sendJson(res, 400, { message: "РќРµ СѓРєР°Р·Р°РЅ transactionId" });
   }
 
   const qrPayment = findQrPayment(db, transactionId);
   if (!qrPayment) {
-    return sendJson(res, 404, { message: "QR платеж не найден" });
+    return sendJson(res, 404, { message: "QR РїР»Р°С‚РµР¶ РЅРµ РЅР°Р№РґРµРЅ" });
   }
 
   qrPayment.webhookPayload = body;
@@ -3308,9 +3566,9 @@ function assertSameOrigin(req, url) {
   try {
     const originUrl = new URL(origin);
     const host = req.headers["x-forwarded-host"] || req.headers.host;
-    return originUrl.host === host ? null : "Запрос отклонен: неверный источник";
+    return originUrl.host === host ? null : "Р—Р°РїСЂРѕСЃ РѕС‚РєР»РѕРЅРµРЅ: РЅРµРІРµСЂРЅС‹Р№ РёСЃС‚РѕС‡РЅРёРє";
   } catch {
-    return "Запрос отклонен: неверный источник";
+    return "Р—Р°РїСЂРѕСЃ РѕС‚РєР»РѕРЅРµРЅ: РЅРµРІРµСЂРЅС‹Р№ РёСЃС‚РѕС‡РЅРёРє";
   }
 }
 
@@ -3441,13 +3699,13 @@ function findKnowledgeLesson(db, lessonId) {
 
 function createKnowledgeFolder(db, session, body = {}) {
   if (session.role !== "admin") {
-    const error = new Error("РќРµС‚ РґРѕСЃС‚СѓРїР°");
+    const error = new Error("Р СњР ВµРЎвЂљ Р Т‘Р С•РЎРѓРЎвЂљРЎС“Р С—Р В°");
     error.statusCode = 403;
     throw error;
   }
   const title = clampText(body.title, 120);
   if (!title) {
-    const error = new Error("РЈРєР°Р¶РёС‚Рµ РЅР°Р·РІР°РЅРёРµ РїР°РїРєРё");
+    const error = new Error("Р Р€Р С”Р В°Р В¶Р С‘РЎвЂљР Вµ Р Р…Р В°Р В·Р Р†Р В°Р Р…Р С‘Р Вµ Р С—Р В°Р С—Р С”Р С‘");
     error.statusCode = 400;
     throw error;
   }
@@ -3505,12 +3763,12 @@ function saveKnowledgeVideo(file) {
     maxBytes: KNOWLEDGE_VIDEO_MAX_BYTES
   });
   if (!String(file.mimeType || "").startsWith("video/")) {
-    const error = new Error("Р—Р°РіСЂСѓР·РёС‚Рµ РІРёРґРµРѕС„Р°Р№Р»");
+    const error = new Error("Р вЂ”Р В°Р С–РЎР‚РЎС“Р В·Р С‘РЎвЂљР Вµ Р Р†Р С‘Р Т‘Р ВµР С•РЎвЂћР В°Р в„–Р В»");
     error.statusCode = 400;
     throw error;
   }
   if (file.buffer.length > KNOWLEDGE_VIDEO_MAX_BYTES) {
-    const error = new Error(`Р’РёРґРµРѕ СЃР»РёС€РєРѕРј Р±РѕР»СЊС€РѕРµ. Р›РёРјРёС‚: ${Math.round(KNOWLEDGE_VIDEO_MAX_BYTES / 1024 / 1024)} РњР‘`);
+    const error = new Error(`Р вЂ™Р С‘Р Т‘Р ВµР С• РЎРѓР В»Р С‘РЎв‚¬Р С”Р С•Р С Р В±Р С•Р В»РЎРЉРЎв‚¬Р С•Р Вµ. Р вЂєР С‘Р СР С‘РЎвЂљ: ${Math.round(KNOWLEDGE_VIDEO_MAX_BYTES / 1024 / 1024)} Р СљР вЂ`);
     error.statusCode = 400;
     throw error;
   }
@@ -3536,12 +3794,12 @@ function saveKnowledgeImage(file) {
     maxBytes: KNOWLEDGE_IMAGE_MAX_BYTES
   });
   if (!String(file.mimeType || "").startsWith("image/")) {
-    const error = new Error("Загрузите файл изображения");
+    const error = new Error("Р—Р°РіСЂСѓР·РёС‚Рµ С„Р°Р№Р» РёР·РѕР±СЂР°Р¶РµРЅРёСЏ");
     error.statusCode = 400;
     throw error;
   }
   if (file.buffer.length > KNOWLEDGE_IMAGE_MAX_BYTES) {
-    const error = new Error(`Изображение слишком большое. Лимит: ${Math.round(KNOWLEDGE_IMAGE_MAX_BYTES / 1024 / 1024)} МБ`);
+    const error = new Error(`РР·РѕР±СЂР°Р¶РµРЅРёРµ СЃР»РёС€РєРѕРј Р±РѕР»СЊС€РѕРµ. Р›РёРјРёС‚: ${Math.round(KNOWLEDGE_IMAGE_MAX_BYTES / 1024 / 1024)} РњР‘`);
     error.statusCode = 400;
     throw error;
   }
@@ -3561,19 +3819,19 @@ function saveKnowledgeImage(file) {
 
 function createKnowledgeLesson(db, session, folderId, body = {}) {
   if (session.role !== "admin") {
-    const error = new Error("РќРµС‚ РґРѕСЃС‚СѓРїР°");
+    const error = new Error("Р СњР ВµРЎвЂљ Р Т‘Р С•РЎРѓРЎвЂљРЎС“Р С—Р В°");
     error.statusCode = 403;
     throw error;
   }
   const folder = findKnowledgeFolder(db, folderId);
   if (!folder) {
-    const error = new Error("РџР°РїРєР° РЅРµ РЅР°Р№РґРµРЅР°");
+    const error = new Error("Р СџР В°Р С—Р С”Р В° Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…Р В°");
     error.statusCode = 404;
     throw error;
   }
   const title = clampText(body.title, 160);
   if (!title) {
-    const error = new Error("РЈРєР°Р¶РёС‚Рµ РЅР°Р·РІР°РЅРёРµ СѓСЂРѕРєР°");
+    const error = new Error("Р Р€Р С”Р В°Р В¶Р С‘РЎвЂљР Вµ Р Р…Р В°Р В·Р Р†Р В°Р Р…Р С‘Р Вµ РЎС“РЎР‚Р С•Р С”Р В°");
     error.statusCode = 400;
     throw error;
   }
@@ -3630,12 +3888,12 @@ function createSupportTask(db, session, body) {
   const issueType = String(body.issueType || "").trim();
   const comment = String(body.comment || "").trim();
   if (!title || !description) {
-    const error = new Error("Укажите тему и описание задачи");
+    const error = new Error("РЈРєР°Р¶РёС‚Рµ С‚РµРјСѓ Рё РѕРїРёСЃР°РЅРёРµ Р·Р°РґР°С‡Рё");
     error.statusCode = 400;
     throw error;
   }
   if (clientId && !canManageClient(session, clientId)) {
-    const error = new Error("Нет доступа к выбранному клиенту");
+    const error = new Error("РќРµС‚ РґРѕСЃС‚СѓРїР° Рє РІС‹Р±СЂР°РЅРЅРѕРјСѓ РєР»РёРµРЅС‚Сѓ");
     error.statusCode = 403;
     throw error;
   }
@@ -3677,10 +3935,10 @@ function saveTaskAttachments(files = []) {
     if (!file?.buffer?.length) return null;
     const extension = getFileExtension(file.fileName);
     if (["exe", "bat", "cmd", "ps1", "msi", "js", "mjs", "vbs", "scr", "com", "hta", "html", "svg"].includes(extension)) {
-      throw new Error(`Файл "${file.fileName || `file-${index + 1}`}" имеет небезопасный тип`);
+      throw new Error(`Р¤Р°Р№Р» "${file.fileName || `file-${index + 1}`}" РёРјРµРµС‚ РЅРµР±РµР·РѕРїР°СЃРЅС‹Р№ С‚РёРї`);
     }
     if (file.buffer.length > TASK_ATTACHMENT_MAX_BYTES) {
-      throw new Error(`Файл "${file.fileName || `file-${index + 1}`}" больше 75 МБ`);
+      throw new Error(`Р¤Р°Р№Р» "${file.fileName || `file-${index + 1}`}" Р±РѕР»СЊС€Рµ 75 РњР‘`);
     }
 
     const fileName = sanitizeFileName(file.fileName || `file-${index + 1}`);
@@ -3774,7 +4032,7 @@ function buildSupportMultipartHeaders() {
 
 function buildSupportTaskCommentPayload(task, payload) {
   const comment = {
-    content: `<p>${escapeHtml(task.comment || "Вложения к заявке").replace(/\n/g, "<br>")}</p>`,
+    content: `<p>${escapeHtml(task.comment || "Р’Р»РѕР¶РµРЅРёСЏ Рє Р·Р°СЏРІРєРµ").replace(/\n/g, "<br>")}</p>`,
     public: true
   };
   const authorId = extractSupportAuthorId(payload);
@@ -3839,7 +4097,7 @@ function buildSupportTaskCommentFormData(task, createPayload, attachments) {
 
 async function sendSupportTask(task) {
   if (!isSupportTaskIntegrationConfigured()) {
-    const error = new Error("Не настроен API Okdesk: укажите SUPPORT_TASK_API_URL и SUPPORT_TASK_API_TOKEN в .env");
+    const error = new Error("РќРµ РЅР°СЃС‚СЂРѕРµРЅ API Okdesk: СѓРєР°Р¶РёС‚Рµ SUPPORT_TASK_API_URL Рё SUPPORT_TASK_API_TOKEN РІ .env");
     error.pending = true;
     throw error;
   }
@@ -3909,12 +4167,12 @@ function getSupportAttachmentCount(payload = {}) {
 
 async function createSupportTaskComment(task, body = {}) {
   if (!isSupportTaskIntegrationConfigured()) {
-    const error = new Error("Не настроен API Okdesk");
+    const error = new Error("РќРµ РЅР°СЃС‚СЂРѕРµРЅ API Okdesk");
     error.statusCode = 400;
     throw error;
   }
   if (!task.externalId) {
-    const error = new Error("Заявка еще не отправлена в Okdesk");
+    const error = new Error("Р—Р°СЏРІРєР° РµС‰Рµ РЅРµ РѕС‚РїСЂР°РІР»РµРЅР° РІ Okdesk");
     error.statusCode = 400;
     throw error;
   }
@@ -3922,18 +4180,18 @@ async function createSupportTaskComment(task, body = {}) {
   const content = String(body.content || body.comment || "").trim();
   const files = Array.isArray(body.files) ? body.files : [];
   if (!content && !files.length) {
-    const error = new Error("Напишите комментарий или прикрепите файл");
+    const error = new Error("РќР°РїРёС€РёС‚Рµ РєРѕРјРјРµРЅС‚Р°СЂРёР№ РёР»Рё РїСЂРёРєСЂРµРїРёС‚Рµ С„Р°Р№Р»");
     error.statusCode = 400;
     throw error;
   }
 
   const form = new FormData();
-  form.set("comment[content]", `<p>${escapeHtml(content || "Вложения к заявке").replace(/\n/g, "<br>")}</p>`);
+  form.set("comment[content]", `<p>${escapeHtml(content || "Р’Р»РѕР¶РµРЅРёСЏ Рє Р·Р°СЏРІРєРµ").replace(/\n/g, "<br>")}</p>`);
   form.set("comment[public]", "true");
   files.forEach((file, index) => {
     if (!file?.buffer?.length) return;
     if (file.buffer.length > TASK_ATTACHMENT_MAX_BYTES) {
-      const error = new Error(`Файл "${file.fileName || `file-${index + 1}`}" больше 75 МБ`);
+      const error = new Error(`Р¤Р°Р№Р» "${file.fileName || `file-${index + 1}`}" Р±РѕР»СЊС€Рµ 75 РњР‘`);
       error.statusCode = 400;
       throw error;
     }
@@ -3960,7 +4218,7 @@ async function createSupportTaskComment(task, body = {}) {
     throw error;
   }
   if (files.length && !getSupportAttachmentCount(payload)) {
-    const error = new Error("Okdesk принял комментарий, но не вернул загруженные файлы");
+    const error = new Error("Okdesk РїСЂРёРЅСЏР» РєРѕРјРјРµРЅС‚Р°СЂРёР№, РЅРѕ РЅРµ РІРµСЂРЅСѓР» Р·Р°РіСЂСѓР¶РµРЅРЅС‹Рµ С„Р°Р№Р»С‹");
     error.statusCode = 502;
     throw error;
   }
@@ -3969,12 +4227,12 @@ async function createSupportTaskComment(task, body = {}) {
 
 async function fetchSupportTaskComments(task) {
   if (!isSupportTaskIntegrationConfigured()) {
-    const error = new Error("Не настроен API Okdesk");
+    const error = new Error("РќРµ РЅР°СЃС‚СЂРѕРµРЅ API Okdesk");
     error.statusCode = 400;
     throw error;
   }
   if (!task.externalId) {
-    const error = new Error("Заявка еще не отправлена в Okdesk");
+    const error = new Error("Р—Р°СЏРІРєР° РµС‰Рµ РЅРµ РѕС‚РїСЂР°РІР»РµРЅР° РІ Okdesk");
     error.statusCode = 400;
     throw error;
   }
@@ -4011,7 +4269,7 @@ function publicSupportComment(comment = {}) {
     authorType: author.type || comment.author_type || "",
     attachments: (comment.attachments || []).map(file => ({
       id: file.id || "",
-      fileName: file.attachment_file_name || file.file_name || file.name || "Файл",
+      fileName: file.attachment_file_name || file.file_name || file.name || "Р¤Р°Р№Р»",
       size: file.attachment_file_size || file.size || 0,
       url: file.url || file.download_url || file.attachment_url || "",
       isPublic: file.is_public ?? true
@@ -4057,11 +4315,11 @@ async function trySendSupportTask(task) {
 }
 
 function sendKnowledgeVideo(req, res, lesson) {
-  if (!lesson?.storedName) return sendJson(res, 404, { message: "Р’РёРґРµРѕ РЅРµ РЅР°Р№РґРµРЅРѕ" });
+  if (!lesson?.storedName) return sendJson(res, 404, { message: "Р вЂ™Р С‘Р Т‘Р ВµР С• Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…Р С•" });
   const baseDir = path.resolve(KNOWLEDGE_VIDEOS_DIR);
   const filePath = path.resolve(baseDir, lesson.storedName);
   if (!isPathInside(baseDir, filePath) || !fs.existsSync(filePath)) {
-    return sendJson(res, 404, { message: "Р’РёРґРµРѕ РЅРµ РЅР°Р№РґРµРЅРѕ" });
+    return sendJson(res, 404, { message: "Р вЂ™Р С‘Р Т‘Р ВµР С• Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…Р С•" });
   }
 
   const stat = fs.statSync(filePath);
@@ -4094,11 +4352,11 @@ function sendKnowledgeVideo(req, res, lesson) {
 
 function sendKnowledgeImage(req, res, lesson, imageId) {
   const image = (lesson?.images || []).find(item => item.id === imageId);
-  if (!image?.storedName) return sendJson(res, 404, { message: "Изображение не найдено" });
+  if (!image?.storedName) return sendJson(res, 404, { message: "РР·РѕР±СЂР°Р¶РµРЅРёРµ РЅРµ РЅР°Р№РґРµРЅРѕ" });
   const baseDir = path.resolve(KNOWLEDGE_IMAGES_DIR);
   const filePath = path.resolve(baseDir, image.storedName);
   if (!isPathInside(baseDir, filePath) || !fs.existsSync(filePath)) {
-    return sendJson(res, 404, { message: "Изображение не найдено" });
+    return sendJson(res, 404, { message: "РР·РѕР±СЂР°Р¶РµРЅРёРµ РЅРµ РЅР°Р№РґРµРЅРѕ" });
   }
   const stat = fs.statSync(filePath);
   res.writeHead(200, {
@@ -4110,9 +4368,13 @@ function sendKnowledgeImage(req, res, lesson, imageId) {
 }
 
 async function handleApi(req, res, url) {
+  if (req.method === "GET" && (await handleTerminalReportApi(req, res, url))) {
+    return;
+  }
+
   const rate = checkRateLimit(`api:${clientIp(req)}`, { max: MAX_API_REQUESTS_PER_MINUTE, windowMs: 60_000 });
   if (!rate.ok) {
-    return sendJson(res, 429, { message: "Слишком много запросов, попробуйте позже" }, { "Retry-After": String(rate.retryAfter) });
+    return sendJson(res, 429, { message: "РЎР»РёС€РєРѕРј РјРЅРѕРіРѕ Р·Р°РїСЂРѕСЃРѕРІ, РїРѕРїСЂРѕР±СѓР№С‚Рµ РїРѕР·Р¶Рµ" }, { "Retry-After": String(rate.retryAfter) });
   }
 
   const originError = assertSameOrigin(req, url);
@@ -4127,7 +4389,7 @@ async function handleApi(req, res, url) {
   if (req.method === "POST" && url.pathname === "/api/auth/login") {
     const loginRate = checkRateLimit(`login:${clientIp(req)}`, { max: MAX_LOGIN_ATTEMPTS, windowMs: 15 * 60_000 });
     if (!loginRate.ok) {
-      return sendJson(res, 429, { message: "Слишком много попыток входа, попробуйте позже" }, { "Retry-After": String(loginRate.retryAfter) });
+      return sendJson(res, 429, { message: "РЎР»РёС€РєРѕРј РјРЅРѕРіРѕ РїРѕРїС‹С‚РѕРє РІС…РѕРґР°, РїРѕРїСЂРѕР±СѓР№С‚Рµ РїРѕР·Р¶Рµ" }, { "Retry-After": String(loginRate.retryAfter) });
     }
     return login(req, res);
   }
@@ -4143,7 +4405,7 @@ async function handleApi(req, res, url) {
 
   const session = getSession(req);
   if (!session) {
-    return sendJson(res, 401, { message: "Нужно войти в личный кабинет" });
+    return sendJson(res, 401, { message: "РќСѓР¶РЅРѕ РІРѕР№С‚Рё РІ Р»РёС‡РЅС‹Р№ РєР°Р±РёРЅРµС‚" });
   }
 
   const db = readDb();
@@ -4220,22 +4482,22 @@ async function handleApi(req, res, url) {
   if (req.method === "GET" && url.pathname.match(/^\/api\/knowledge\/lessons\/[^/]+\/video\/?$/)) {
     const lessonId = decodeURIComponent(url.pathname.replace("/api/knowledge/lessons/", "").replace("/video", "").replace(/\/$/, ""));
     const found = findKnowledgeLesson(db, lessonId);
-    if (!found) return sendJson(res, 404, { message: "РЈСЂРѕРє РЅРµ РЅР°Р№РґРµРЅ" });
+    if (!found) return sendJson(res, 404, { message: "Р Р€РЎР‚Р С•Р С” Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…" });
     return sendKnowledgeVideo(req, res, found.lesson);
   }
 
   if (req.method === "GET" && url.pathname.match(/^\/api\/knowledge\/lessons\/[^/]+\/images\/[^/]+\/?$/)) {
     const [, lessonIdPart = "", imageIdPart = ""] = url.pathname.match(/^\/api\/knowledge\/lessons\/([^/]+)\/images\/([^/]+)\/?$/) || [];
     const found = findKnowledgeLesson(db, decodeURIComponent(lessonIdPart));
-    if (!found) return sendJson(res, 404, { message: "РЈСЂРѕРє РЅРµ РЅР°Р№РґРµРЅ" });
+    if (!found) return sendJson(res, 404, { message: "Р Р€РЎР‚Р С•Р С” Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…" });
     return sendKnowledgeImage(req, res, found.lesson, decodeURIComponent(imageIdPart));
   }
 
   if (req.method === "DELETE" && url.pathname.match(/^\/api\/knowledge\/lessons\/[^/]+\/?$/)) {
-    if (session.role !== "admin") return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР°" });
+    if (session.role !== "admin") return sendJson(res, 403, { message: "Р СњР ВµРЎвЂљ Р Т‘Р С•РЎРѓРЎвЂљРЎС“Р С—Р В°" });
     const lessonId = decodeURIComponent(url.pathname.replace("/api/knowledge/lessons/", "").replace(/\/$/, ""));
     const found = findKnowledgeLesson(db, lessonId);
-    if (!found) return sendJson(res, 404, { message: "РЈСЂРѕРє РЅРµ РЅР°Р№РґРµРЅ" });
+    if (!found) return sendJson(res, 404, { message: "Р Р€РЎР‚Р С•Р С” Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…" });
     deleteKnowledgeFile(found.lesson);
     found.folder.lessons = (found.folder.lessons || []).filter(lesson => lesson.id !== lessonId);
     found.folder.updatedAt = new Date().toISOString();
@@ -4244,10 +4506,10 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "DELETE" && url.pathname.match(/^\/api\/knowledge\/folders\/[^/]+\/?$/)) {
-    if (session.role !== "admin") return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР°" });
+    if (session.role !== "admin") return sendJson(res, 403, { message: "Р СњР ВµРЎвЂљ Р Т‘Р С•РЎРѓРЎвЂљРЎС“Р С—Р В°" });
     const folderId = decodeURIComponent(url.pathname.replace("/api/knowledge/folders/", "").replace(/\/$/, ""));
     const folder = findKnowledgeFolder(db, folderId);
-    if (!folder) return sendJson(res, 404, { message: "РџР°РїРєР° РЅРµ РЅР°Р№РґРµРЅР°" });
+    if (!folder) return sendJson(res, 404, { message: "Р СџР В°Р С—Р С”Р В° Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…Р В°" });
     for (const lesson of folder.lessons || []) deleteKnowledgeFile(lesson);
     db.knowledgeBase.folders = (db.knowledgeBase.folders || []).filter(item => item.id !== folderId);
     writeDb(db);
@@ -4255,7 +4517,7 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "GET" && url.pathname === "/api/terminal-auto-tasks") {
-    if (session.role !== "admin") return sendJson(res, 403, { message: "Нет доступа" });
+    if (session.role !== "admin") return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР°" });
     const tasks = [...(db.terminalAutoTasks || [])]
       .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0));
     return sendJson(res, 200, {
@@ -4293,9 +4555,9 @@ async function handleApi(req, res, url) {
   if (req.method === "GET" && url.pathname.startsWith("/api/tasks/") && url.pathname.endsWith("/comments")) {
     const taskId = decodeURIComponent(url.pathname.replace("/api/tasks/", "").replace("/comments", "").replace(/\/$/, ""));
     const task = db.tasks.find(item => item.id === taskId);
-    if (!task) return sendJson(res, 404, { message: "Задача не найдена" });
+    if (!task) return sendJson(res, 404, { message: "Р—Р°РґР°С‡Р° РЅРµ РЅР°Р№РґРµРЅР°" });
     if (!canAccessTask(session, task)) {
-      return sendJson(res, 403, { message: "Нет доступа к этой задаче" });
+      return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕР№ Р·Р°РґР°С‡Рµ" });
     }
     try {
       const comments = await fetchSupportTaskComments(task);
@@ -4311,9 +4573,9 @@ async function handleApi(req, res, url) {
   if (req.method === "POST" && url.pathname.startsWith("/api/tasks/") && url.pathname.endsWith("/comments")) {
     const taskId = decodeURIComponent(url.pathname.replace("/api/tasks/", "").replace("/comments", "").replace(/\/$/, ""));
     const task = db.tasks.find(item => item.id === taskId);
-    if (!task) return sendJson(res, 404, { message: "Задача не найдена" });
+    if (!task) return sendJson(res, 404, { message: "Р—Р°РґР°С‡Р° РЅРµ РЅР°Р№РґРµРЅР°" });
     if (!canAccessTask(session, task)) {
-      return sendJson(res, 403, { message: "Нет доступа к этой задаче" });
+      return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕР№ Р·Р°РґР°С‡Рµ" });
     }
     try {
       const body = await collectTaskBody(req);
@@ -4332,9 +4594,9 @@ async function handleApi(req, res, url) {
   if (req.method === "POST" && url.pathname.startsWith("/api/tasks/") && url.pathname.endsWith("/send")) {
     const taskId = decodeURIComponent(url.pathname.replace("/api/tasks/", "").replace("/send", "").replace(/\/$/, ""));
     const task = db.tasks.find(item => item.id === taskId);
-    if (!task) return sendJson(res, 404, { message: "Задача не найдена" });
+    if (!task) return sendJson(res, 404, { message: "Р—Р°РґР°С‡Р° РЅРµ РЅР°Р№РґРµРЅР°" });
     if (!canAccessTask(session, task)) {
-      return sendJson(res, 403, { message: "Нет доступа к этой задаче" });
+      return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕР№ Р·Р°РґР°С‡Рµ" });
     }
     await trySendSupportTask(task);
     writeDb(db);
@@ -4389,7 +4651,7 @@ async function handleApi(req, res, url) {
         sync: {
           ok: true,
           source: "vendotek",
-          message: `Статусы терминалов обновлены: ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}. Vendotek: ${stats.total} терминал(ов).`
+          message: `РЎС‚Р°С‚СѓСЃС‹ С‚РµСЂРјРёРЅР°Р»РѕРІ РѕР±РЅРѕРІР»РµРЅС‹: ${new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}. Vendotek: ${stats.total} С‚РµСЂРјРёРЅР°Р»(РѕРІ).`
         }
       });
     } catch (error) {
@@ -4406,7 +4668,7 @@ async function handleApi(req, res, url) {
           ok: false,
           warning: true,
           source: "vendotek",
-          message: `Не удалось обновить статусы Vendotek: ${error.message}`
+          message: `РќРµ СѓРґР°Р»РѕСЃСЊ РѕР±РЅРѕРІРёС‚СЊ СЃС‚Р°С‚СѓСЃС‹ Vendotek: ${error.message}`
         }
       });
     }
@@ -4417,14 +4679,14 @@ async function handleApi(req, res, url) {
       sync: {
         ok: true,
         source: "local",
-        message: "Терминалы загружаются внутри карточки клиента"
+        message: "РўРµСЂРјРёРЅР°Р»С‹ Р·Р°РіСЂСѓР¶Р°СЋС‚СЃСЏ РІРЅСѓС‚СЂРё РєР°СЂС‚РѕС‡РєРё РєР»РёРµРЅС‚Р°"
       },
       terminals: []
     });
   }
 
   if (req.method === "GET" && url.pathname === "/api/vendotek/clients") {
-    if (!requireAdmin(session, res, "Список TMS может открыть только админ")) return;
+    if (!requireAdmin(session, res, "РЎРїРёСЃРѕРє TMS РјРѕР¶РµС‚ РѕС‚РєСЂС‹С‚СЊ С‚РѕР»СЊРєРѕ Р°РґРјРёРЅ")) return;
 
     try {
       const organizations = await fetchVendotekOrganizations(url.searchParams.get("refresh") === "1");
@@ -4444,12 +4706,12 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "POST" && url.pathname === "/api/payments") {
-    if (!requireAdmin(session, res, "Принимать оплату может только админ")) return;
+    if (!requireAdmin(session, res, "РџСЂРёРЅРёРјР°С‚СЊ РѕРїР»Р°С‚Сѓ РјРѕР¶РµС‚ С‚РѕР»СЊРєРѕ Р°РґРјРёРЅ")) return;
 
     const body = await collectBody(req);
     const amount = Number(body.amount);
     if (!Number.isFinite(amount) || amount <= 0) {
-      return sendJson(res, 400, { message: "Укажите корректную сумму оплаты" });
+      return sendJson(res, 400, { message: "РЈРєР°Р¶РёС‚Рµ РєРѕСЂСЂРµРєС‚РЅСѓСЋ СЃСѓРјРјСѓ РѕРїР»Р°С‚С‹" });
     }
 
     const client = ensureLocalClient(db, body.clientId, body.clientName);
@@ -4469,7 +4731,7 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "POST" && url.pathname === "/api/clients") {
-    if (!requireAdmin(session, res, "Добавлять клиентов может только админ")) return;
+    if (!requireAdmin(session, res, "Р”РѕР±Р°РІР»СЏС‚СЊ РєР»РёРµРЅС‚РѕРІ РјРѕР¶РµС‚ С‚РѕР»СЊРєРѕ Р°РґРјРёРЅ")) return;
 
     const body = await collectBody(req);
     try {
@@ -4483,7 +4745,7 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "PATCH" && url.pathname.startsWith("/api/clients/") && !url.pathname.includes("/terminals/") && !url.pathname.endsWith("/service-status") && !url.pathname.endsWith("/billing-mode")) {
-    if (!requireAdmin(session, res, "Менять карточки клиентов может только админ")) return;
+    if (!requireAdmin(session, res, "РњРµРЅСЏС‚СЊ РєР°СЂС‚РѕС‡РєРё РєР»РёРµРЅС‚РѕРІ РјРѕР¶РµС‚ С‚РѕР»СЊРєРѕ Р°РґРјРёРЅ")) return;
 
     const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace(/\/$/, ""));
     const body = await collectBody(req);
@@ -4499,13 +4761,13 @@ async function handleApi(req, res, url) {
         })
       });
     } catch (error) {
-      const statusCode = error.message === "Клиент не найден" ? 404 : 400;
+      const statusCode = error.message === "РљР»РёРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ" ? 404 : 400;
       return sendJson(res, statusCode, { message: error.message });
     }
   }
 
   if (req.method === "PATCH" && url.pathname.startsWith("/api/clients/") && url.pathname.endsWith("/service-status")) {
-    if (!requireAdmin(session, res, "Менять статус обслуживания может только админ")) return;
+    if (!requireAdmin(session, res, "РњРµРЅСЏС‚СЊ СЃС‚Р°С‚СѓСЃ РѕР±СЃР»СѓР¶РёРІР°РЅРёСЏ РјРѕР¶РµС‚ С‚РѕР»СЊРєРѕ Р°РґРјРёРЅ")) return;
 
     const clientId = decodeURIComponent(url.pathname
       .replace("/api/clients/", "")
@@ -4514,7 +4776,7 @@ async function handleApi(req, res, url) {
     const body = await collectBody(req);
     const client = setClientServiceStopped(db, clientId, Boolean(body.stopped));
     if (!client) {
-      return sendJson(res, 404, { message: "Клиент не найден" });
+      return sendJson(res, 404, { message: "РљР»РёРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ" });
     }
 
     writeDb(db, { immediate: true });
@@ -4528,12 +4790,12 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "DELETE" && url.pathname.startsWith("/api/clients/")) {
-    if (!requireAdmin(session, res, "Удалять карточки может только админ")) return;
+    if (!requireAdmin(session, res, "РЈРґР°Р»СЏС‚СЊ РєР°СЂС‚РѕС‡РєРё РјРѕР¶РµС‚ С‚РѕР»СЊРєРѕ Р°РґРјРёРЅ")) return;
 
     const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace(/\/$/, ""));
     const deleted = deleteLocalClient(db, clientId);
     if (!deleted) {
-      return sendJson(res, 404, { message: "Клиент не найден" });
+      return sendJson(res, 404, { message: "РљР»РёРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ" });
     }
     writeDb(db, { immediate: true });
     return sendJson(res, 200, { ok: true, clientId });
@@ -4542,14 +4804,14 @@ async function handleApi(req, res, url) {
   if (req.method === "POST" && url.pathname === "/api/terminal-documents") {
     const body = await collectBody(req);
     if (!canManageClient(session, body.clientId)) {
-      return sendJson(res, 403, { message: "Нет доступа к этому клиенту" });
+      return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕРјСѓ РєР»РёРµРЅС‚Сѓ" });
     }
 
     try {
       const client = await loadClientTerminalsFromVendotek(db, session, body.clientId);
       const terminal = client.terminals.find(item => item.id === body.terminalId);
       if (!terminal) {
-        return sendJson(res, 404, { message: "Терминал не найден у выбранного клиента" });
+        return sendJson(res, 404, { message: "РўРµСЂРјРёРЅР°Р» РЅРµ РЅР°Р№РґРµРЅ Сѓ РІС‹Р±СЂР°РЅРЅРѕРіРѕ РєР»РёРµРЅС‚Р°" });
       }
       const document = addTerminalDocument(db, body);
       writeDb(db);
@@ -4563,11 +4825,11 @@ async function handleApi(req, res, url) {
     const documentId = decodeURIComponent(url.pathname.replace("/api/terminal-documents/", "").replace("/preview", "").replace(/\/$/, ""));
     const record = findTerminalDocument(db, documentId);
     if (!record) {
-      return sendJson(res, 404, { message: "Документ не найден" });
+      return sendJson(res, 404, { message: "Р”РѕРєСѓРјРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ" });
     }
     const documentClient = db.clients.find(client => client.id === record.clientId);
     if (!canManageClient(session, record.clientId) && !canManageClient(session, documentClient?.tms)) {
-      return sendJson(res, 403, { message: "Нет доступа к этому документу" });
+      return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕРјСѓ РґРѕРєСѓРјРµРЅС‚Сѓ" });
     }
 
     try {
@@ -4575,7 +4837,7 @@ async function handleApi(req, res, url) {
     } catch (error) {
       return sendJson(res, 200, {
         mode: "html",
-        html: renderTextPreview(`Не удалось сформировать предпросмотр: ${error.message}`, record.document.title)
+        html: renderTextPreview(`РќРµ СѓРґР°Р»РѕСЃСЊ СЃС„РѕСЂРјРёСЂРѕРІР°С‚СЊ РїСЂРµРґРїСЂРѕСЃРјРѕС‚СЂ: ${error.message}`, record.document.title)
       });
     }
   }
@@ -4583,7 +4845,7 @@ async function handleApi(req, res, url) {
   if (req.method === "POST" && url.pathname.startsWith("/api/clients/") && url.pathname.endsWith("/qr-payment")) {
     const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace("/qr-payment", "").replace(/\/$/, ""));
     if (!canManageClient(session, clientId)) {
-      return sendJson(res, 403, { message: "Нет доступа к этому клиенту" });
+      return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕРјСѓ РєР»РёРµРЅС‚Сѓ" });
     }
     return createQrPayment(req, res, session, clientId);
   }
@@ -4655,7 +4917,7 @@ async function handleApi(req, res, url) {
   if (req.method === "POST" && url.pathname.startsWith("/api/clients/") && url.pathname.includes("/terminals/") && url.pathname.endsWith("/disable-payments")) {
     const match = url.pathname.match(/^\/api\/clients\/([^/]+)\/terminals\/([^/]+)\/disable-payments$/);
     if (!match) {
-      return sendJson(res, 404, { message: "Маршрут API не найден" });
+      return sendJson(res, 404, { message: "РњР°СЂС€СЂСѓС‚ API РЅРµ РЅР°Р№РґРµРЅ" });
     }
     const clientId = decodeURIComponent(match[1]);
     const terminalId = decodeURIComponent(match[2]);
@@ -4665,7 +4927,7 @@ async function handleApi(req, res, url) {
       writeDb(db);
       return sendJson(res, 201, {
         ok: true,
-        message: "Задача отключения платежей отправлена в Vendotek",
+        message: "Р—Р°РґР°С‡Р° РѕС‚РєР»СЋС‡РµРЅРёСЏ РїР»Р°С‚РµР¶РµР№ РѕС‚РїСЂР°РІР»РµРЅР° РІ Vendotek",
         command: result.command
       });
     } catch (error) {
@@ -4676,7 +4938,7 @@ async function handleApi(req, res, url) {
   if (req.method === "PATCH" && url.pathname.startsWith("/api/clients/") && !url.pathname.includes("/terminals/") && url.pathname.endsWith("/billing-mode")) {
     const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace("/billing-mode", "").replace(/\/$/, ""));
     if (session.role !== "admin") {
-      return sendJson(res, 403, { message: "Нет доступа к этому клиенту" });
+      return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕРјСѓ РєР»РёРµРЅС‚Сѓ" });
     }
 
     const body = await collectBody(req);
@@ -4693,29 +4955,29 @@ async function handleApi(req, res, url) {
   if (req.method === "PATCH" && url.pathname.startsWith("/api/clients/") && url.pathname.includes("/terminals/") && url.pathname.endsWith("/billing-mode")) {
     const match = url.pathname.match(/^\/api\/clients\/([^/]+)\/terminals\/([^/]+)\/billing-mode$/);
     if (!match) {
-      return sendJson(res, 404, { message: "Маршрут API не найден" });
+      return sendJson(res, 404, { message: "РњР°СЂС€СЂСѓС‚ API РЅРµ РЅР°Р№РґРµРЅ" });
     }
     const clientId = decodeURIComponent(match[1]);
     const terminalId = decodeURIComponent(match[2]);
     const localClient = db.clients.find(client => client.id === clientId);
     if (!localClient) {
-      return sendJson(res, 404, { message: "Клиент не найден" });
+      return sendJson(res, 404, { message: "РљР»РёРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ" });
     }
     if (session.role !== "admin") {
-      return sendJson(res, 403, { message: "Нет доступа к этому клиенту" });
+      return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕРјСѓ РєР»РёРµРЅС‚Сѓ" });
     }
 
     const body = await collectBody(req);
     const mode = body.mode;
     if (!BILLING_MODES[mode]) {
-      return sendJson(res, 400, { message: "Неизвестный тип обслуживания" });
+      return sendJson(res, 400, { message: "РќРµРёР·РІРµСЃС‚РЅС‹Р№ С‚РёРї РѕР±СЃР»СѓР¶РёРІР°РЅРёСЏ" });
     }
 
     const customRate = body.customRate === "" || body.customRate === null || body.customRate === undefined
       ? null
       : Number(body.customRate);
     if (customRate !== null && (!Number.isFinite(customRate) || customRate <= 0)) {
-      return sendJson(res, 400, { message: "Укажите корректную сумму тарифа" });
+      return sendJson(res, 400, { message: "РЈРєР°Р¶РёС‚Рµ РєРѕСЂСЂРµРєС‚РЅСѓСЋ СЃСѓРјРјСѓ С‚Р°СЂРёС„Р°" });
     }
 
     const billingKey = getTerminalBillingKey(clientId, terminalId);
@@ -4738,7 +5000,7 @@ async function handleApi(req, res, url) {
     });
   }
 
-  return sendJson(res, 404, { message: "Маршрут API не найден" });
+  return sendJson(res, 404, { message: "РњР°СЂС€СЂСѓС‚ API РЅРµ РЅР°Р№РґРµРЅ" });
 }
 
 function serveStatic(req, res, url) {
@@ -4762,7 +5024,7 @@ function serveStatic(req, res, url) {
         fs.readFile(indexPath, (indexError, indexContent) => {
           if (indexError) {
             res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-            return res.end("Файл не найден");
+            return res.end("Р¤Р°Р№Р» РЅРµ РЅР°Р№РґРµРЅ");
           }
           const html = buildInlineIndexHtml(indexContent);
           res.writeHead(200, {
@@ -4774,7 +5036,7 @@ function serveStatic(req, res, url) {
         return;
       }
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
-      return res.end("Файл не найден");
+      return res.end("Р¤Р°Р№Р» РЅРµ РЅР°Р№РґРµРЅ");
     }
 
     const extension = path.extname(filePath);
@@ -4797,7 +5059,7 @@ const server = http.createServer(async (req, res) => {
     }
     serveStatic(req, res, url);
   } catch (error) {
-    sendJson(res, 500, { message: error.message || "Ошибка сервера" });
+    sendJson(res, 500, { message: error.message || "РћС€РёР±РєР° СЃРµСЂРІРµСЂР°" });
   }
 });
 
