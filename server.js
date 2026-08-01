@@ -3066,7 +3066,7 @@ async function handleTerminalReportApi(req, res, url) {
 
   const terminalKey = normalizeReportTerminalKey(terminalNumber);
   const range = { from: dateFrom, to: new Date() };
-  const fresh = await loadReportTransactions(db, getSession(req), access.client?.id, range);
+  const fresh = [];
   const cached = getCachedReportTransactions(db, access.client, access.terminal);
   const seen = new Set();
   const transactions = [...fresh, ...cached]
