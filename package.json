@@ -4,7 +4,9 @@
   "description": "Client terminal billing and status dashboard",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "check": "node --check server.js && node --check db.js && node --check vendotekClient.js && node --check bepayClient.js && node --check socksHttpClient.js",
+    "test": "node --test adversarial-tests/*.test.mjs"
   },
   "keywords": [
     "terminals",
@@ -14,7 +16,8 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "adm-zip": "^0.5.17",
+    "@xmldom/xmldom": "^0.9.12",
+    "adm-zip": "^0.6.1",
     "mammoth": "^1.12.0"
   }
 }

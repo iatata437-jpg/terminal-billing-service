@@ -11,7 +11,9 @@ const STATE_KEYS = [
   "terminalPaymentCommands",
   "terminalAutoTasks",
   "notifications",
+  "notificationErrorState",
   "knowledgeBase",
+  "clientRegistrations",
   "tasks",
   "vendotekTransactions",
   "vendotekTransactionSync",
@@ -43,6 +45,7 @@ function createSqlStore({
       name TEXT,
       inn TEXT,
       tms TEXT,
+      clientEmail TEXT,
       contractNumber TEXT,
       serviceStopped INTEGER DEFAULT 0,
       data TEXT NOT NULL,
@@ -65,6 +68,12 @@ function createSqlStore({
     CREATE INDEX IF NOT EXISTS idx_clients_service_stopped ON clients(serviceStopped);
   `);
 
+  const clientColumns = new Set(db.prepare("PRAGMA table_info(clients)").all().map(row => row.name));
+  if (!clientColumns.has("clientEmail")) {
+    db.exec("ALTER TABLE clients ADD COLUMN clientEmail TEXT");
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_clients_email ON clients(clientEmail)");
+
   const statements = {
     countClients: db.prepare("SELECT COUNT(*) AS count FROM clients"),
     countState: db.prepare("SELECT COUNT(*) AS count FROM app_state"),
@@ -77,8 +86,8 @@ function createSqlStore({
     deleteClient: db.prepare("DELETE FROM clients WHERE id = ?"),
     upsertClient: db.prepare(`
       INSERT OR REPLACE INTO clients (
-        id, name, inn, tms, contractNumber, serviceStopped, data, updatedAt
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        id, name, inn, tms, clientEmail, contractNumber, serviceStopped, data, updatedAt
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `),
     upsertState: db.prepare(`
       INSERT OR REPLACE INTO app_state (key, value, updatedAt)
@@ -99,6 +108,7 @@ function createSqlStore({
           String(client.name || client.legalName || ""),
           String(client.inn || ""),
           String(client.tms || ""),
+          String(client.clientEmail || ""),
           String(client.contractNumber || ""),
           client.serviceStopped ? 1 : 0,
           JSON.stringify({ ...client, id }),

@@ -38,6 +38,13 @@ class VendotekClient {
     return this.apiGet(`/api/v1/org/${encodeURIComponent(orgName)}/vend/?min-id=${encodeURIComponent(minId)}&restarted=${restarted}`);
   }
 
+  async fetchOrgTransactionsSummary(orgName, options = {}) {
+    await this.ensureAuth();
+    const from = encodeURIComponent(options.from || "");
+    const to = encodeURIComponent(options.to || "");
+    return this.apiGet(`/api/v1/org/${encodeURIComponent(orgName)}/transactions-summary?from=${from}&to=${to}`);
+  }
+
   async createUnitCommand(unitId, command) {
     await this.ensureAuth();
     return this.apiPost(`/api/v1/unit/${encodeURIComponent(unitId)}/command`, command);

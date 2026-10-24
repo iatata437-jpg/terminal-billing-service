@@ -37,9 +37,9 @@ class BepayClient {
     const body = {
       description: String(description || "Terminal service payment").slice(0, 99),
       amount: Math.round(Number(amount) * this.amountMultiplier),
-      expires_at: expiresAt || this.buildExpiresAt(),
       user_guid: userGuid || cryptoRandomId()
     };
+    if (expiresAt) body.expires_at = expiresAt;
 
     const response = await requestText(`${this.baseUrl}${this.qrPath}`, {
       method: "POST",

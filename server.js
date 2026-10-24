@@ -4,6 +4,7 @@ const path = require("path");
 const crypto = require("crypto");
 const mammoth = require("mammoth");
 const AdmZip = require("adm-zip");
+const { DOMParser, XMLSerializer } = require("@xmldom/xmldom");
 const { VendotekClient } = require("./vendotekClient");
 const { BepayClient } = require("./bepayClient");
 const { createSqlStore } = require("./db");
@@ -19,6 +20,11 @@ const SQL_DB_PATH = path.join(DATA_DIR, process.env.SQLITE_DB_FILE || "app.sqlit
 const TASK_ATTACHMENTS_DIR = path.join(DATA_DIR, "task-attachments");
 const KNOWLEDGE_VIDEOS_DIR = path.join(DATA_DIR, "knowledge-videos");
 const KNOWLEDGE_IMAGES_DIR = path.join(DATA_DIR, "knowledge-images");
+const REGISTRATION_DOCS_DIR = path.join(DATA_DIR, "registration-documents");
+const REGISTRATION_GENERATED_DIR = path.join(DATA_DIR, "registration-generated");
+const REGISTRATION_TEMPLATES_DIR = path.join(ROOT, "templates");
+const REGISTRATION_RENT_CONTRACT_TEMPLATE = path.join(REGISTRATION_TEMPLATES_DIR, "rent_contract_1200.docx");
+const REGISTRATION_SERVICE_LEGAL_CONTRACT_TEMPLATE = path.join(REGISTRATION_TEMPLATES_DIR, "service_contract_legal_entity.docx");
 const USE_SQL_DB = process.env.USE_SQL_DB !== "false";
 const SQL_WRITE_SYNC = process.env.SQL_WRITE_SYNC !== "false";
 const CACHE_TTL_MS = Number(process.env.VENDOTEK_CACHE_TTL_MS || 5 * 60 * 1000);
@@ -26,6 +32,16 @@ const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || process.env.VENDOTEK_EMAIL || "d
 const SESSION_MAX_AGE_SECONDS = Number(process.env.SESSION_MAX_AGE_SECONDS || 12 * 60 * 60);
 const MAX_LOGIN_ATTEMPTS = Number(process.env.MAX_LOGIN_ATTEMPTS || 8);
 const MAX_API_REQUESTS_PER_MINUTE = Number(process.env.MAX_API_REQUESTS_PER_MINUTE || 240);
+const DEFAULT_LOCAL_CORS_ORIGINS = [
+  "http://localhost:5200",
+  "http://127.0.0.1:5200",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000"
+];
+const CORS_ALLOWED_ORIGINS = String(process.env.CORS_ALLOWED_ORIGINS || DEFAULT_LOCAL_CORS_ORIGINS.join(","))
+  .split(",")
+  .map(origin => origin.trim())
+  .filter(Boolean);
 const BEPAY_QR_STATUS_POLL_MS = Number(process.env.BEPAY_QR_STATUS_POLL_MS || 10_000);
 const BEPAY_QR_STATUS_LOOKBACK_MS = Number(process.env.BEPAY_QR_STATUS_LOOKBACK_MS || 24 * 60 * 60 * 1000);
 const VENDOTEK_TRANSACTION_DEFAULT_PAGES = Number(process.env.VENDOTEK_TRANSACTION_DEFAULT_PAGES || 20);
@@ -40,6 +56,7 @@ const SUPPORT_TASK_TOKEN_QUERY_NAME = process.env.SUPPORT_TASK_TOKEN_QUERY_NAME 
 const SUPPORT_TASK_AUTHOR_ID = process.env.SUPPORT_TASK_AUTHOR_ID || "";
 const SUPPORT_TASK_AUTHOR_TYPE = process.env.SUPPORT_TASK_AUTHOR_TYPE || "employee";
 const APP_TIME_ZONE = process.env.APP_TIME_ZONE || "Asia/Bishkek";
+const APP_TIME_ZONE_OFFSET_MINUTES = Number(process.env.APP_TIME_ZONE_OFFSET_MINUTES || 360);
 const AUTO_TMS_CONFIG_TASKS_ENABLED = process.env.AUTO_TMS_CONFIG_TASKS_ENABLED !== "false";
 const AUTO_TMS_CONFIG_TASK_COOLDOWN_MS = Number(process.env.AUTO_TMS_CONFIG_TASK_COOLDOWN_MS || 12 * 60 * 60 * 1000);
 const AUTO_TMS_CONFIG_SUPPORT_DELAY_MS = Number(process.env.AUTO_TMS_CONFIG_SUPPORT_DELAY_MS || 40 * 60 * 1000);
@@ -50,6 +67,11 @@ const AUTO_TMS_CONFIG_ERROR_CODES = String(process.env.AUTO_TMS_CONFIG_ERROR_COD
   .split(",")
   .map(value => value.trim().toUpperCase())
   .filter(Boolean);
+const NOTIFICATION_ERROR_CODES = String(process.env.NOTIFICATION_ERROR_CODES || "PNL,KKT")
+  .split(",")
+  .map(value => value.trim().toUpperCase())
+  .filter(Boolean);
+const NOTIFICATION_ERROR_COOLDOWN_MS = Number(process.env.NOTIFICATION_ERROR_COOLDOWN_MS || 60 * 60 * 1000);
 const VENDOTEK_UPDATE_CONFIG_COMMAND_TYPES = String(process.env.VENDOTEK_UPDATE_CONFIG_COMMAND_TYPES || "update-configuration,update-config,refresh-configuration,update_configuration")
   .split(",")
   .map(value => value.trim())
@@ -59,6 +81,8 @@ const TASK_REQUEST_MAX_BYTES = Number(process.env.TASK_REQUEST_MAX_BYTES || 260 
 const KNOWLEDGE_VIDEO_MAX_BYTES = Number(process.env.KNOWLEDGE_VIDEO_MAX_BYTES || 750 * 1024 * 1024);
 const KNOWLEDGE_IMAGE_MAX_BYTES = Number(process.env.KNOWLEDGE_IMAGE_MAX_BYTES || 20 * 1024 * 1024);
 const KNOWLEDGE_REQUEST_MAX_BYTES = Number(process.env.KNOWLEDGE_REQUEST_MAX_BYTES || 780 * 1024 * 1024);
+const REGISTRATION_DOC_MAX_BYTES = Number(process.env.REGISTRATION_DOC_MAX_BYTES || 25 * 1024 * 1024);
+const REGISTRATION_REQUEST_MAX_BYTES = Number(process.env.REGISTRATION_REQUEST_MAX_BYTES || 40 * 1024 * 1024);
 const SPREADSHEET_PREVIEW_MAX_BYTES = Number(process.env.SPREADSHEET_PREVIEW_MAX_BYTES || 5 * 1024 * 1024);
 const SPREADSHEET_PREVIEW_MAX_SHEETS = Number(process.env.SPREADSHEET_PREVIEW_MAX_SHEETS || 5);
 const SPREADSHEET_PREVIEW_MAX_ROWS = Number(process.env.SPREADSHEET_PREVIEW_MAX_ROWS || 100);
@@ -89,7 +113,7 @@ const vendotekOrgCache = {
 const vendotekClientCache = new Map();
 const transactionBackfillJobs = new Map();
 let terminalErrorAutomationPromise = null;
-const CLIENT_TERMINAL_CACHE_TTL_MS = Number(process.env.VENDOTEK_CLIENT_CACHE_TTL_MS || 10_000);
+const CLIENT_TERMINAL_CACHE_TTL_MS = Number(process.env.VENDOTEK_CLIENT_CACHE_TTL_MS || 10 * 60 * 1000);
 
 const mimeTypes = {
   ".html": "text/html; charset=utf-8",
@@ -210,6 +234,9 @@ function writeDb(db, options = {}) {
 
 function normalizeDb(db) {
   db.clients ||= [];
+  for (const client of db.clients) {
+    if (client && typeof client === "object") delete client.cachedTerminals;
+  }
   db.billingModes ||= {};
   db.terminalBillingModes ||= {};
   db.terminalCustomRates ||= {};
@@ -220,6 +247,7 @@ function normalizeDb(db) {
   db.notifications ||= [];
   db.knowledgeBase ||= { folders: [] };
   db.knowledgeBase.folders ||= [];
+  db.clientRegistrations ||= [];
   db.tasks ||= [];
   db.vendotekTransactions ||= {};
   db.vendotekTransactionSync ||= {};
@@ -254,11 +282,13 @@ process.once("SIGTERM", () => {
 });
 
 function sendJson(res, statusCode, payload, headers = {}) {
+  const { __req, ...publicHeaders } = headers;
   res.writeHead(statusCode, {
     ...securityHeaders(),
+    ...corsHeaders(__req),
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
-    ...headers
+    ...publicHeaders
   });
   res.end(JSON.stringify(sanitizeResponsePayload(payload)));
 }
@@ -270,10 +300,12 @@ function requireAdmin(session, res, message) {
 }
 
 function sendBuffer(res, statusCode, buffer, headers = {}) {
+  const { __req, ...publicHeaders } = headers;
   res.writeHead(statusCode, {
     ...securityHeaders(),
+    ...corsHeaders(__req),
     "Cache-Control": "no-store",
-    ...headers
+    ...publicHeaders
   });
   res.end(buffer);
 }
@@ -284,6 +316,19 @@ function securityHeaders() {
     "X-Frame-Options": "SAMEORIGIN",
     "Referrer-Policy": "same-origin",
     "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; frame-src 'self' data: blob: https://www.youtube.com https://player.vimeo.com https://rutube.ru; media-src 'self' blob: data:; object-src 'none'; base-uri 'self'; form-action 'self'"
+  };
+}
+
+function corsHeaders(req) {
+  if (!req || !CORS_ALLOWED_ORIGINS.length) return {};
+  const origin = req.headers.origin;
+  if (!origin || !CORS_ALLOWED_ORIGINS.includes(origin)) return {};
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Credentials": "true",
+    "Access-Control-Allow-Headers": "Content-Type, X-Requested-With, X-Session-Id",
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
+    "Vary": "Origin"
   };
 }
 
@@ -669,6 +714,15 @@ async function collectKnowledgeLessonBody(req) {
   return { ...fields, files };
 }
 
+async function collectRegistrationBody(req) {
+  const contentType = req.headers["content-type"] || "";
+  if (!contentType.includes("multipart/form-data")) return collectBody(req);
+
+  const rawBody = await collectRawBody(req, REGISTRATION_REQUEST_MAX_BYTES);
+  const { fields, files } = parseMultipartBuffer(rawBody, contentType);
+  return { ...fields, files };
+}
+
 function getPeriod(date = new Date()) {
   return date.toISOString().slice(0, 7);
 }
@@ -683,7 +737,9 @@ function createVendotekClient(credentials = {}) {
     host: process.env.VENDOTEK_HOST,
     email: credentials.email || process.env.VENDOTEK_EMAIL,
     password: credentials.password || process.env.VENDOTEK_PASSWORD,
-    apiKey: credentials.apiKey || process.env.VENDOTEK_API_KEY,
+    apiKey: Object.prototype.hasOwnProperty.call(credentials, "apiKey")
+      ? credentials.apiKey
+      : process.env.VENDOTEK_API_KEY,
     rootOrg: process.env.VENDOTEK_ROOT_ORG,
     autoGenerateApiKey: process.env.VENDOTEK_AUTO_GENERATE_API_KEY === "true"
   });
@@ -885,6 +941,49 @@ async function fetchVendotekClientByOrg(orgName, force = false) {
   return promise;
 }
 
+async function fetchVendotekClientForLocalClient(localClient, force = false) {
+  const keys = clientIdentityKeys(localClient);
+  let firstResult = null;
+  let lastError = null;
+
+  for (const key of keys) {
+    try {
+      const result = await fetchVendotekClientByOrg(key, force);
+      if (result && !firstResult) firstResult = result;
+      if ((result?.terminals || []).length > 0) return result;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  if (firstResult) return firstResult;
+  if (lastError) throw lastError;
+  return null;
+}
+
+function clientIdentityKeys(client = {}) {
+  return uniqueStrings([
+    client.tms,
+    client.orgCode,
+    client.id,
+    client.clientEmail,
+    client.vendotekName,
+    client.loginName
+  ]);
+}
+
+function uniqueStrings(values = []) {
+  const seen = new Set();
+  const result = [];
+  for (const value of values) {
+    const text = String(value || "").trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    result.push(text);
+  }
+  return result;
+}
+
 const TERMINAL_STATUS_DEFS = [
   { key: "online", label: "Р’ СЃРµС‚Рё", shortLabel: "Р’ СЃРµС‚Рё", color: "#16a34a" },
   { key: "error", label: "РЎ РѕС€РёР±РєРѕР№", shortLabel: "РћС€РёР±РєР°", color: "#f97316" },
@@ -989,6 +1088,66 @@ function collectVmsConfigErrorTerminals(clients = []) {
   return rows;
 }
 
+function normalizeTerminalErrorDetails(terminal = {}) {
+  const details = [];
+  if (Array.isArray(terminal.errorDetails)) {
+    details.push(...terminal.errorDetails);
+  }
+  if (Array.isArray(terminal.errorTags)) {
+    details.push(...terminal.errorTags.map(tag => ({
+      code: tag,
+      module: tag,
+      text: tag,
+      status: "error"
+    })));
+  }
+  return details
+    .map(detail => ({
+      code: String(detail.code || detail.module || detail.tag || "").trim().toUpperCase(),
+      module: String(detail.module || "").trim().toUpperCase(),
+      text: String(detail.text || detail.message || detail.description || "").trim(),
+      status: detail.status || "error"
+    }))
+    .filter(detail => detail.code || detail.module || detail.text);
+}
+
+function findNotificationTerminalErrors(terminal = {}) {
+  if (terminal.status !== "error") return [];
+  return normalizeTerminalErrorDetails(terminal)
+    .map(detail => {
+      const haystack = `${detail.code} ${detail.module} ${detail.text}`.toUpperCase();
+      const code = NOTIFICATION_ERROR_CODES.find(target => haystack.includes(target));
+      return code ? { ...detail, code } : null;
+    })
+    .filter(Boolean);
+}
+
+function terminalDisplayRef(terminal = {}) {
+  return terminal.serialNumber
+    || terminal.tid
+    || terminal.terminalNumber
+    || terminal.unitId
+    || terminal.id
+    || "не указан";
+}
+
+function collectNotificationErrorTerminals(clients = []) {
+  const rows = [];
+  for (const client of clients) {
+    for (const terminal of client.terminals || []) {
+      for (const error of findNotificationTerminalErrors(terminal)) {
+        rows.push({
+          client,
+          terminal,
+          error,
+          key: terminalAutomationKey(terminal, `notification-${error.code}`)
+        });
+      }
+    }
+  }
+  return rows;
+}
+
 function shouldCreateVmsConfigTask(existing, nowMs) {
   if (!existing) return true;
   if (!["resolved", "failed"].includes(existing.status)) return false;
@@ -1068,6 +1227,19 @@ function findExistingAutoVmcSupportTask(db, terminalRef) {
 
 function addNotification(db, notification) {
   db.notifications ||= [];
+  if (notification.dedupeKey) {
+    const existing = db.notifications.find(item => item.dedupeKey === notification.dedupeKey);
+    if (existing) {
+      Object.assign(existing, {
+        ...notification,
+        id: existing.id,
+        readAt: existing.readAt || "",
+        createdAt: existing.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      });
+      return existing;
+    }
+  }
   db.notifications.push({
     id: `notification-${crypto.randomUUID()}`,
     type: "info",
@@ -1077,6 +1249,110 @@ function addNotification(db, notification) {
     ...notification
   });
   db.notifications = db.notifications.slice(-100);
+  return db.notifications[db.notifications.length - 1];
+}
+
+function addSupportTaskNotification(db, task, title = "Новая заявка") {
+  if (!task || task.status !== "sent") return null;
+  return addNotification(db, {
+    type: "task",
+    title,
+    message: `Задача отправлена в Okdesk${task.terminalRef ? ` по терминалу ${task.terminalRef}` : ""}`,
+    dedupeKey: task.externalId ? `okdesk:${task.externalId}` : `task:${task.id}`,
+    taskId: task.id,
+    externalId: task.externalId || "",
+    externalUrl: task.externalUrl || "",
+    terminalRef: task.terminalRef || "",
+    clientId: task.clientId || "",
+    clientName: task.clientName || ""
+  });
+}
+
+function addPaymentNotification(db, client, payment) {
+  if (!client || !payment) return null;
+  const amountText = Number(payment.amount || 0).toLocaleString("ru-RU");
+  return addNotification(db, {
+    type: "payment",
+    title: "Платеж получен",
+    message: `От клиента ${client.name || client.id || "клиент"} поступил платеж ${amountText} сом`,
+    dedupeKey: payment.transactionId ? `payment:${payment.transactionId}` : `payment:${payment.id}`,
+    paymentId: payment.id,
+    clientId: client.id || "",
+    clientName: client.name || "",
+    amount: Number(payment.amount || 0),
+    method: payment.method || ""
+  });
+}
+
+function queueTerminalNotificationScan(clients = []) {
+  setImmediate(() => {
+    try {
+      processTerminalNotificationScan(clients);
+    } catch (error) {
+      console.error(`Terminal notification scan failed: ${error.message}`);
+    }
+  });
+}
+
+function processTerminalNotificationScan(clients = []) {
+  const detected = collectNotificationErrorTerminals(clients);
+  const detectedKeys = new Set(detected.map(item => item.key));
+  const db = readDb();
+  const state = db.notificationErrorState ||= {};
+  const now = new Date();
+  const nowMs = now.getTime();
+  let changed = false;
+
+  for (const [key, record] of Object.entries(state)) {
+    if (!detectedKeys.has(key) && record.active) {
+      record.active = false;
+      record.resolvedAt = now.toISOString();
+      record.updatedAt = record.resolvedAt;
+      changed = true;
+    }
+  }
+
+  for (const item of detected) {
+    const { client, terminal, error, key } = item;
+    const existing = state[key];
+    const lastNotifiedAt = Date.parse(existing?.lastNotifiedAt || "");
+    const shouldNotify = !existing?.active
+      || !Number.isFinite(lastNotifiedAt)
+      || nowMs - lastNotifiedAt >= NOTIFICATION_ERROR_COOLDOWN_MS;
+
+    state[key] = {
+      ...(existing || {}),
+      key,
+      active: true,
+      code: error.code,
+      clientId: client.orgCode || client.id || "",
+      clientName: terminal.clientName || terminal.clientDisplayName || client.name || "",
+      terminalRef: terminalDisplayRef(terminal),
+      terminalId: terminal.id || "",
+      serialNumber: terminal.serialNumber || "",
+      tid: terminal.tid || "",
+      text: error.text || "",
+      lastDetectedAt: now.toISOString(),
+      updatedAt: now.toISOString()
+    };
+
+    if (shouldNotify) {
+      state[key].lastNotifiedAt = now.toISOString();
+      addNotification(db, {
+        type: "terminal_error",
+        title: `Ошибка ${error.code}`,
+        message: `Терминал ${terminalDisplayRef(terminal)}: обнаружена ошибка ${error.code}`,
+        dedupeKey: `terminal-error:${key}:${now.toISOString().slice(0, 13)}`,
+        errorCode: error.code,
+        terminalRef: terminalDisplayRef(terminal),
+        clientId: state[key].clientId,
+        clientName: state[key].clientName
+      });
+    }
+    changed = true;
+  }
+
+  if (changed) writeDb(db);
 }
 
 async function escalateVmcToSupport(db, record, detectedItem) {
@@ -1109,13 +1385,7 @@ async function escalateVmcToSupport(db, record, detectedItem) {
   record.status = task.status === "sent" ? "support_sent" : "support_failed";
 
   if (task.status === "sent") {
-    addNotification(db, {
-      title: "РџРѕСЃС‚Р°РІР»РµРЅР° Р·Р°РґР°С‡Р° VMC",
-      message: `РџРѕ С‚РµСЂРјРёРЅР°Р»Сѓ ${task.terminalRef} РїРѕСЃС‚Р°РІР»РµРЅР° Р·Р°РґР°С‡Р° VMC`,
-      taskId: task.id,
-      externalId: task.externalId,
-      terminalRef: task.terminalRef
-    });
+    addSupportTaskNotification(db, task, "Поставлена задача VMC");
   }
 
   return task;
@@ -1576,6 +1846,7 @@ async function fetchVendotekTerminalAnalytics(db, force = false, filters = {}) {
   const analytics = buildTerminalAnalyticsPayload(analyticsDb, loaded.clients, loaded.sync, filters);
   saveDashboardAnalyticsSnapshot(analytics);
   queueTerminalErrorAutomation(loaded.clients);
+  queueTerminalNotificationScan(loaded.clients);
   return analytics;
 }
 
@@ -1870,7 +2141,7 @@ function buildLocalClients(db, session) {
   const localClients = (db.clients || []).filter(client => client.inn && client.tms);
   const visibleClients = session?.role === "admin"
     ? localClients
-    : localClients.filter(client => canManageClient(session, client.id) || canManageClient(session, client.tms));
+    : localClients.filter(client => canManageLocalClient(session, client));
 
   return visibleClients.map(client => {
     const storedTerminalCount = Number(client.terminalCount || 0);
@@ -1880,6 +2151,7 @@ function buildLocalClients(db, session) {
     return {
     id: client.id,
     name: client.name || client.id,
+    clientEmail: client.clientEmail || "",
     contractNumber: client.contractNumber || "",
     inn: client.inn || "",
     ownerPhone: client.ownerPhone || "",
@@ -1890,7 +2162,7 @@ function buildLocalClients(db, session) {
     legalName: client.legalName || "",
     contact: client.contact || "",
     city: client.city || "",
-    terminals: [],
+    terminals: buildFastClientTerminals(db, client),
     terminalCount: storedTerminalCount,
     serviceStopped: Boolean(client.serviceStopped),
     serviceStoppedAt: client.serviceStoppedAt || "",
@@ -1916,14 +2188,83 @@ function getClientTerminalBillingEntries(db, clientId, limit = Infinity) {
     .map(([key, mode]) => {
       const billingMode = BILLING_MODES[mode] ? mode : DEFAULT_BILLING_MODE;
       const customRate = Number(db.terminalCustomRates?.[key]);
+      const terminalId = key.slice(`${clientId}::`.length);
       return {
         key,
+        id: terminalId,
+        terminalId,
         mode: billingMode,
         rate: customRate > 0 ? customRate : BILLING_MODES[billingMode].price
       };
     });
 
   return Number.isFinite(limit) ? entries.slice(0, Math.max(0, limit)) : entries;
+}
+
+function addLocalTerminalCandidate(map, terminal = {}) {
+  if (!terminal || typeof terminal !== "object") return;
+  const id = String(
+    terminal.id
+    || terminal.unitId
+    || terminal.unit_id
+    || terminal.terminalId
+    || terminal.serialNumber
+    || terminal.sn
+    || terminal.tid
+    || ""
+  ).trim();
+  if (!id) return;
+
+  const previous = map.get(id) || {};
+  map.set(id, {
+    ...previous,
+    ...terminal,
+    id: previous.id || terminal.id || id,
+    unitId: terminal.unitId || terminal.unit_id || previous.unitId || null,
+    serialNumber: terminal.serialNumber || terminal.sn || previous.serialNumber || "",
+    tid: terminal.tid || previous.tid || "",
+    address: terminal.address || terminal.locationName || terminal.location_name || previous.address || "Адрес не указан",
+    city: terminal.city || previous.city || "",
+    status: terminal.status || previous.status || "unknown",
+    rawStatus: terminal.rawStatus || terminal.status || previous.rawStatus || "unknown",
+    lastSeen: terminal.lastSeen || terminal.last_seen_at || previous.lastSeen || "",
+    clientOrg: terminal.clientOrg || previous.clientOrg || "",
+    clientDisplayName: terminal.clientDisplayName || previous.clientDisplayName || ""
+  });
+}
+
+function buildFastClientTerminals(db, localClient, snapshotClient = null) {
+  const byId = new Map();
+  for (const source of [snapshotClient, localClient]) {
+    for (const listName of ["terminals", "cachedTerminals", "terminalDetails", "vendotekTerminals"]) {
+      for (const terminal of source?.[listName] || []) addLocalTerminalCandidate(byId, terminal);
+    }
+  }
+
+  for (const entry of getClientTerminalBillingEntries(db, localClient.id, Infinity)) {
+    addLocalTerminalCandidate(byId, {
+      id: entry.terminalId,
+      terminalId: entry.terminalId,
+      status: "unknown",
+      rawStatus: "unknown"
+    });
+  }
+
+  for (const key of Object.keys(db.terminalDocuments || {})) {
+    if (!key.startsWith(`${localClient.id}::`)) continue;
+    const terminalId = key.slice(`${localClient.id}::`.length);
+    addLocalTerminalCandidate(byId, {
+      id: terminalId,
+      terminalId,
+      status: "unknown",
+      rawStatus: "unknown"
+    });
+  }
+
+  return Array.from(byId.values()).map(terminal => ({
+    ...applyTerminalBilling(db, localClient.id, terminal),
+    documents: db.terminalDocuments?.[getTerminalDocumentKey(localClient.id, terminal.id)] || []
+  }));
 }
 
 function pruneTerminalBillingForClient(db, clientId, terminals = []) {
@@ -1988,9 +2329,50 @@ function isClientVisibleTerminal(terminal) {
 }
 
 async function loadClients(db, session, options = {}) {
+  const clients = buildLocalClients(db, session);
+  if (session?.role !== "admin" && clients.length === 0) {
+    const knownKeys = new Set(
+      clients
+        .flatMap(clientIdentityKeys)
+        .map(normalizeLoginToken)
+        .filter(Boolean)
+    );
+
+    for (const vendotekClient of sessionVendotekClients(session)) {
+      const vendotekKeys = clientIdentityKeys(vendotekClient)
+        .map(normalizeLoginToken)
+        .filter(Boolean);
+      if (vendotekKeys.some(key => knownKeys.has(key))) continue;
+      const runtimeClient = buildRuntimeVendotekClient(
+        db,
+        vendotekClient,
+        vendotekClient.orgCode || vendotekClient.id,
+        session
+      );
+      clients.push(runtimeClient);
+      clientIdentityKeys(runtimeClient)
+        .map(normalizeLoginToken)
+        .filter(Boolean)
+        .forEach(key => knownKeys.add(key));
+    }
+
+    const missingKeys = uniqueStrings(session.allowedOrgs || [])
+      .filter(key => !knownKeys.has(normalizeLoginToken(key)));
+
+    for (const key of missingKeys) {
+      try {
+        const vendotekClient = await fetchVendotekClientForSession(session, key, Boolean(options.force));
+        if (!vendotekClient) continue;
+        clients.push(buildRuntimeVendotekClient(db, vendotekClient, key, session));
+      } catch (error) {
+        console.warn(`Client Vendotek lookup failed for ${key}: ${error.message}`);
+      }
+    }
+  }
+
   return {
     source: "local",
-    clients: buildLocalClients(db, session),
+    clients,
     sync: {
       ok: true,
       source: "local",
@@ -1999,12 +2381,67 @@ async function loadClients(db, session, options = {}) {
   };
 }
 
+function buildRuntimeVendotekClient(db, vendotekClient = {}, fallbackKey = "", session = null) {
+  const id = String(vendotekClient.id || vendotekClient.orgCode || fallbackKey || session?.email || "client");
+  const terminals = (vendotekClient.terminals || [])
+    .map(terminal => ({
+      ...applyTerminalBilling(db, id, terminal),
+      documents: db.terminalDocuments?.[getTerminalDocumentKey(id, terminal.id)] || []
+    }))
+    .filter(isClientVisibleTerminal);
+
+  return {
+    id,
+    name: vendotekClient.name || session?.name || id,
+    contractNumber: "",
+    inn: "",
+    ownerPhone: "",
+    extraPhone: "",
+    tms: vendotekClient.orgCode || id,
+    vendotekName: vendotekClient.name || id,
+    orgCode: vendotekClient.orgCode || id,
+    legalName: vendotekClient.legalName || "",
+    contact: vendotekClient.contact || "",
+    city: vendotekClient.city || "",
+    terminals,
+    terminalCount: terminals.length,
+    serviceStopped: false,
+    serviceStoppedAt: "",
+    requiredAmount: terminals.reduce((sum, terminal) => sum + Number(terminal.rate || 0), 0),
+    rentalTerminals: terminals.filter(terminal => terminal.billingMode === "rental").length,
+    serviceTerminals: terminals.filter(terminal => terminal.billingMode === "service").length,
+    payments: []
+  };
+}
+
+function sessionVendotekClients(session) {
+  return Array.isArray(session?.vendotekClients) ? session.vendotekClients : [];
+}
+
+async function fetchVendotekClientForSession(session, orgName, force = false) {
+  const fromSession = sessionVendotekClients(session).find(client =>
+    clientIdentityKeys(client).some(key =>
+      normalizeLoginToken(key) === normalizeLoginToken(orgName)
+    )
+  );
+
+  if (fromSession && !force) return fromSession;
+
+  if (session?.vendotekApiKey) {
+    const client = createVendotekClient({ apiKey: session.vendotekApiKey });
+    const result = await client.fetchClientByOrg(orgName);
+    return result || fromSession || null;
+  }
+
+  return fromSession || fetchVendotekClientByOrg(orgName, force);
+}
+
 async function enrichLocalClientWithVisibleTerminals(db, client, force = false) {
   const tms = client.tms || client.orgCode || client.id;
-  if (!tms) return client;
+  if (!clientIdentityKeys(client).length) return client;
 
   try {
-    const vendotekClient = await fetchVendotekClientByOrg(tms, force);
+    const vendotekClient = await fetchVendotekClientForLocalClient(client, force);
     const terminals = (vendotekClient?.terminals || [])
       .map(terminal => applyTerminalBilling(db, client.id, terminal))
       .filter(isClientVisibleTerminal);
@@ -2180,6 +2617,7 @@ function ensureLocalClient(db, clientId, clientName) {
       id: clientId,
       name: clientName || clientId,
       contractNumber: "",
+      clientEmail: "",
       inn: "",
       ownerPhone: "",
       extraPhone: "",
@@ -2202,6 +2640,7 @@ function ensureLocalClient(db, clientId, clientName) {
 function saveLinkedClient(db, body, vendotekOrganizations) {
   const inn = String(body.inn || "").trim();
   const contractNumber = String(body.contractNumber || "").trim();
+  const clientEmail = normalizeEmail(body.clientEmail || body.email || "");
   const ownerPhone = String(body.ownerPhone || "").trim();
   const extraPhone = String(body.extraPhone || "").trim();
   const name = String(body.name || "").trim();
@@ -2220,6 +2659,7 @@ function saveLinkedClient(db, body, vendotekOrganizations) {
   client.name = name;
   client.inn = inn;
   client.contractNumber = contractNumber;
+  client.clientEmail = clientEmail;
   client.ownerPhone = ownerPhone;
   client.extraPhone = extraPhone;
   client.contact = ownerPhone || extraPhone;
@@ -2277,6 +2717,7 @@ function updateLinkedClient(db, clientId, body, vendotekOrganizations) {
 
   const inn = String(body.inn || "").trim();
   const contractNumber = String(body.contractNumber || "").trim();
+  const clientEmail = normalizeEmail(body.clientEmail || body.email || "");
   const ownerPhone = String(body.ownerPhone || "").trim();
   const extraPhone = String(body.extraPhone || "").trim();
   const name = String(body.name || "").trim();
@@ -2301,6 +2742,7 @@ function updateLinkedClient(db, clientId, body, vendotekOrganizations) {
   client.name = name;
   client.inn = inn;
   client.contractNumber = contractNumber;
+  client.clientEmail = clientEmail;
   client.ownerPhone = ownerPhone;
   client.extraPhone = extraPhone;
   client.contact = ownerPhone || extraPhone;
@@ -2395,14 +2837,14 @@ async function loadClientTerminalsFromVendotek(db, session, clientId, options = 
   if (!localClient) {
     throw new Error("РљР»РёРµРЅС‚ РЅРµ РЅР°Р№РґРµРЅ РІ Р»РѕРєР°Р»СЊРЅРѕР№ Р±Р°Р·Рµ");
   }
-  if (!canManageClient(session, localClient.id) && !canManageClient(session, localClient.tms)) {
-    const error = new Error("РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕРјСѓ РєР»РёРµРЅС‚Сѓ");
+  if (!canManageLocalClient(session, localClient)) {
+    const error = new Error("Нет доступа к этому клиенту");
     error.statusCode = 403;
     throw error;
   }
 
   const tms = localClient.tms || localClient.id;
-  const vendotekClient = await fetchVendotekClientByOrg(tms, Boolean(options.force));
+  const vendotekClient = await fetchVendotekClientForLocalClient(localClient, Boolean(options.force));
   const terminals = (vendotekClient?.terminals || [])
     .map(terminal => ({
     ...applyTerminalBilling(db, localClient.id, terminal),
@@ -2424,6 +2866,51 @@ async function loadClientTerminalsFromVendotek(db, session, clientId, options = 
   });
 }
 
+function loadFastClientDetail(db, session, clientId) {
+  const localClient = db.clients.find(client => client.id === clientId);
+  if (!localClient) {
+    const error = new Error("Клиент не найден в локальной базе");
+    error.statusCode = 404;
+    throw error;
+  }
+  if (!canManageLocalClient(session, localClient)) {
+    const error = new Error("Нет доступа к этому клиенту");
+    error.statusCode = 403;
+    throw error;
+  }
+  const tms = localClient.tms || localClient.id;
+  const localKeys = new Set(clientIdentityKeys(localClient).map(normalizeLoginToken).filter(Boolean));
+  const snapshotClient = (db.vendotekClientsCache?.clients || []).find(client =>
+    clientIdentityKeys(client).some(key => localKeys.has(normalizeLoginToken(key)))
+  );
+  const terminals = buildFastClientTerminals(db, localClient, snapshotClient);
+  const terminalCount = Math.max(
+    terminals.length,
+    Number(localClient.terminalCount || 0),
+    Number(snapshotClient?.terminalCount || 0)
+  );
+
+  return clientSummary({
+    ...localClient,
+    city: snapshotClient?.city || localClient.city || "",
+    vendotekName: snapshotClient?.name || localClient.vendotekName || tms,
+    orgCode: tms,
+    terminalCount,
+    terminals,
+    payments: localClient.payments || []
+  });
+}
+
+function resolveSessionClientKey(session, clientId) {
+  if (session?.role === "admin") return null;
+  const requested = String(clientId || "").trim();
+  const requestedNormalized = normalizeLoginToken(requested);
+  return uniqueStrings(session?.allowedOrgs || []).find(key => {
+    const text = String(key || "").trim();
+    return text === requested || normalizeLoginToken(text) === requestedNormalized;
+  }) || null;
+}
+
 function parseDateRange(url) {
   const now = new Date();
   const defaultFrom = new Date(now);
@@ -2443,6 +2930,16 @@ function parseDateBoundary(value, boundary) {
     return new Date(normalized);
   }
   return new Date(`${text}T${boundary === "from" ? "00:00:00" : "23:59:59"}`);
+}
+
+function parseAppDateTime(value) {
+  const text = String(value || "").trim();
+  if (!text) return null;
+  const hasTimeZone = /(?:z|[+-]\d{2}:?\d{2})$/i.test(text);
+  const normalized = text.includes("T") && text.length === 16 ? `${text}:00` : text;
+  const time = Date.parse(hasTimeZone ? normalized : `${normalized}Z`);
+  if (!Number.isFinite(time)) return null;
+  return hasTimeZone ? time : time - APP_TIME_ZONE_OFFSET_MINUTES * 60 * 1000;
 }
 
 function normalizeVendotekTransaction(raw, clientId, terminalsByUnit = new Map()) {
@@ -2493,15 +2990,13 @@ function normalizeVendotekTransaction(raw, clientId, terminalsByUnit = new Map()
 }
 
 function getTransactionTime(transaction) {
-  const time = Date.parse(transaction?.occurredAt || "");
-  return Number.isFinite(time) ? time : null;
+  return parseAppDateTime(transaction?.occurredAt);
 }
 
 function getRawVendotekTransactionTime(raw) {
   const payments = Array.isArray(raw?.payment) ? raw.payment : [];
   const mainPayment = payments[0] || {};
-  const time = Date.parse(mainPayment.pos_localtime_at || raw?.pos_localtime_at || "");
-  return Number.isFinite(time) ? time : null;
+  return parseAppDateTime(mainPayment.pos_localtime_at || raw?.pos_localtime_at);
 }
 
 function getTransactionCoverage(transactions = []) {
@@ -2607,10 +3102,16 @@ async function findVendotekVendStartMinId(api, tms, range) {
 async function fetchClientTransactionsForSelectedRange(db, session, clientId, options = {}) {
   const localClient = db.clients.find(client => client.id === clientId);
   if (!localClient) {
-    throw new Error("Р С™Р В»Р С‘Р ВµР Р…РЎвЂљ Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р… Р Р† Р В»Р С•Р С”Р В°Р В»РЎРЉР Р…Р С•Р в„– Р В±Р В°Р В·Р Вµ");
+    const sessionKey = resolveSessionClientKey(session, clientId);
+    if (sessionKey) {
+      const vendotekClient = await fetchVendotekClientByOrg(sessionKey, Boolean(options.force));
+      const runtimeClient = buildRuntimeVendotekClient(db, vendotekClient || {}, sessionKey, session);
+      return clientSummary(runtimeClient);
+    }
+    throw new Error("Клиент не найден в локальной базе");
   }
   if (!canManageClient(session, localClient.id) && !canManageClient(session, localClient.tms)) {
-    const error = new Error("Р СњР ВµРЎвЂљ Р Т‘Р С•РЎРѓРЎвЂљРЎС“Р С—Р В° Р С” РЎРЊРЎвЂљР С•Р СРЎС“ Р С”Р В»Р С‘Р ВµР Р…РЎвЂљРЎС“");
+    const error = new Error("Нет доступа к этому клиенту");
     error.statusCode = 403;
     throw error;
   }
@@ -2618,7 +3119,19 @@ async function fetchClientTransactionsForSelectedRange(db, session, clientId, op
   const range = options.range || null;
   const tms = localClient.tms || localClient.id;
   const vendotekClient = await fetchVendotekClientByOrg(tms, Boolean(options.force));
-  const terminalsByUnit = new Map((vendotekClient?.terminals || []).map(terminal => [String(terminal.unitId || terminal.id), terminal]));
+  const visibleTerminals = (vendotekClient?.terminals || [])
+    .map(terminal => applyTerminalBilling(db, localClient.id, terminal))
+    .filter(isClientVisibleTerminal);
+  if (visibleTerminals.length) {
+    localClient.terminals = visibleTerminals;
+    localClient.terminalCount = visibleTerminals.length;
+    localClient.city = vendotekClient?.city || localClient.city || "";
+    localClient.vendotekName = vendotekClient?.name || localClient.vendotekName || tms;
+    localClient.lastTerminalSyncAt = new Date().toISOString();
+    pruneTerminalBillingForClient(db, localClient.id, visibleTerminals);
+  }
+  const terminalsByUnit = new Map((visibleTerminals.length ? visibleTerminals : (vendotekClient?.terminals || []))
+    .map(terminal => [String(terminal.unitId || terminal.id), terminal]));
   const api = createVendotekClient();
   const syncKey = localClient.id;
   const byId = new Map((db.vendotekTransactions[syncKey] || []).map(item => [String(item.vendotekId), item]));
@@ -2831,85 +3344,10 @@ function filterTransactionsByTerminal(transactions, terminalFilter = {}) {
   ].some(value => valueSet.has(String(value || "").trim())));
 }
 
-function buildTransactionReport(transactions, range) {
-  const totals = transactions.reduce((acc, transaction) => {
-    acc.count += 1;
-    acc.amount += Number(transaction.amount || 0);
-    acc.cash += Number(transaction.cashAmount || 0);
-    acc.cashless += Number(transaction.cashlessAmount || 0);
-    if (transaction.status === "approved") acc.approved += 1;
-    if (transaction.status === "cancelled") acc.cancelled += 1;
-    if (transaction.status === "declined") acc.declined += 1;
-    return acc;
-  }, { count: 0, amount: 0, cash: 0, cashless: 0, approved: 0, cancelled: 0, declined: 0 });
-
-  const byTerminal = Array.from(transactions.reduce((map, transaction) => {
-    const key = transaction.unitId || transaction.terminalName || "unknown";
-    const row = map.get(key) || {
-      unitId: key,
-      terminalName: transaction.terminalName || key,
-      serialNumber: transaction.serialNumber || "",
-      count: 0,
-      amount: 0
-    };
-    row.count += 1;
-    row.amount += Number(transaction.amount || 0);
-    map.set(key, row);
-    return map;
-  }, new Map()).values()).sort((a, b) => b.amount - a.amount);
-
-  return {
-    period: { from: range.fromValue, to: range.toValue },
-    totals,
-    byTerminal
-  };
-}
-
-function findQrPayment(db, transactionId) {
-  return db.qrPayments.find(payment =>
-    payment.id === transactionId ||
-    payment.transactionId === transactionId ||
-    payment.userGuid === transactionId ||
-    payment.bankTransactionId === transactionId
-  );
-}
-
-function isSuccessfulQrStatus(status) {
-  const normalized = String(status || "").toLowerCase();
-  return status === 50
-    || normalized === "50"
-    || normalized === "success"
-    || normalized === "paid"
-    || normalized === "processed"
-    || normalized === "approved";
-}
-
-function applyQrPaymentStatus(db, qrPayment, statusPayload = {}) {
-  const nextStatus = statusPayload.status ?? statusPayload.statusType ?? qrPayment.status;
-  const nextStatusName = statusPayload.status_name || statusPayload.statusName || statusPayload.statusNameText || qrPayment.statusName;
-
-  qrPayment.status = nextStatus;
-  qrPayment.statusName = nextStatusName;
-  qrPayment.bankTransactionId = statusPayload.bank_transaction_id
-    || statusPayload.bankTransactionId
-    || statusPayload.transaction_id
-    || statusPayload.transactionId
-    || statusPayload.uuid
-    || qrPayment.bankTransactionId
-    || "";
-  qrPayment.gatewayStatusPayload = statusPayload;
-  qrPayment.updatedAt = new Date().toISOString();
-
-  if (isSuccessfulQrStatus(qrPayment.status) || isSuccessfulQrStatus(qrPayment.statusName)) {
-    addProcessedQrPayment(db, qrPayment, statusPayload);
-  }
-
-  return qrPayment;
-}
-
-
 const REPORT_ACCESS_MESSAGE = "Для данного терминала выгрузка отчетов невозможна.";
 const REPORT_DATE_MESSAGE = "Дата указана некорректно. Значение должно быть не позже текущей даты и времени.";
+
+const REPORT_RANGE_MESSAGE = "Период выгрузки не может быть больше одного месяца.";
 
 function normalizeReportTerminalKey(value) {
   return String(value ?? "").trim().replace(/\s+/g, "").toLowerCase();
@@ -2936,14 +3374,27 @@ function findReportTerminalAccess(db, terminalNumber) {
   const terminalKey = normalizeReportTerminalKey(terminalNumber);
   if (!terminalKey) return null;
 
-  for (const listName of ["reportAllowedTerminals", "allowedReportTerminals", "reportTerminals"]) {
+  for (const listName of [
+    "reportAllowedTerminals",
+    "allowedReportTerminals",
+    "reportTerminals",
+    "vendotekTerminals",
+    "terminalStatuses",
+    "terminals",
+  ]) {
     const list = Array.isArray(db[listName]) ? db[listName] : [];
     for (const terminal of list) {
       if (reportTerminalMatches(terminal, terminalKey)) return { client: null, terminal, entry: null };
     }
   }
 
-  const clients = Array.isArray(db.clients) ? db.clients : [];
+  const cachedClients = Array.isArray(db.vendotekClientsCache?.clients)
+    ? db.vendotekClientsCache.clients
+    : [];
+  const clients = [
+    ...(Array.isArray(db.clients) ? db.clients : []),
+    ...cachedClients,
+  ];
   for (const client of clients) {
     const entries = getClientTerminalBillingEntries(db, client.id, Infinity);
     for (const entry of entries) {
@@ -2964,17 +3415,57 @@ function findReportTerminalAccess(db, terminalNumber) {
 
 function parseReportDateFrom(url) {
   const raw = url.searchParams.get("dateFrom");
-  const date = raw ? new Date(raw) : null;
-  if (!raw || !date || Number.isNaN(date.getTime()) || date.getTime() > Date.now()) return null;
-  return date;
+  const time = parseAppDateTime(raw);
+  if (!raw || time == null || time > Date.now()) return null;
+  return new Date(time);
+}
+
+function parseReportDateTo(url) {
+  const raw = url.searchParams.get("dateTo") || url.searchParams.get("to");
+  if (!raw) return null;
+  const time = parseAppDateTime(raw);
+  if (time == null) return { invalid: true };
+  return { date: new Date(time) };
+}
+
+function formatReportPeriodDate(date) {
+  const offsetMs = APP_TIME_ZONE_OFFSET_MINUTES * 60 * 1000;
+  return new Date(date.getTime() + offsetMs).toISOString().slice(0, 19);
+}
+
+function buildReportMonthRange(dateFrom) {
+  const offsetMs = APP_TIME_ZONE_OFFSET_MINUTES * 60 * 1000;
+  const appDate = new Date(dateFrom.getTime() + offsetMs);
+  const year = appDate.getUTCFullYear();
+  const month = appDate.getUTCMonth();
+  const from = new Date(Date.UTC(year, month, 1, 0, 0, 0, 0) - offsetMs);
+  const toExclusive = new Date(Date.UTC(year, month + 1, 1, 0, 0, 0, 0) - offsetMs);
+  const toInclusive = new Date(toExclusive.getTime() - 1000);
+  return {
+    from,
+    to: toExclusive,
+    fetchTo: new Date(Math.min(toInclusive.getTime(), Date.now())),
+    month: `${year}-${String(month + 1).padStart(2, "0")}`,
+    dateFrom: formatReportPeriodDate(from),
+    dateTo: formatReportPeriodDate(toInclusive)
+  };
+}
+
+function reportDateToFitsMonth(dateTo, monthRange) {
+  if (!dateTo) return true;
+  const time = dateTo.getTime();
+  return time >= monthRange.from.getTime() && time < monthRange.to.getTime();
+}
+
+function formatTmsReportDate(date) {
+  return formatReportPeriodDate(date).slice(0, 10);
 }
 
 function getReportTransactionTime(transaction = {}) {
   const raw = transaction.raw && typeof transaction.raw === "object" ? transaction.raw : {};
   const value = transaction.occurredAt || transaction.transactionDate || transaction.date || transaction.createdAt ||
     transaction.time || raw.occurredAt || raw.transactionDate || raw.date || raw.createdAt || raw.time || raw.created_at;
-  const time = Date.parse(value || "");
-  return Number.isFinite(time) ? time : 0;
+  return parseAppDateTime(value) || 0;
 }
 
 function reportTransactionMatchesTerminal(transaction, terminalKey) {
@@ -2997,17 +3488,27 @@ function normalizeReportPaymentType(transaction = {}) {
   const raw = transaction.raw && typeof transaction.raw === "object" ? transaction.raw : {};
   const value = String(transaction.paymentType || transaction.paymentMethod || transaction.method || raw.paymentType || raw.paymentMethod || raw.method || raw.payment_type || "").toLowerCase();
   if (value.includes("qr")) return "QR";
-  if (value.includes("cash") || value.includes("РЅР°Р»")) return "CASH";
-  if (value.includes("card") || value.includes("РєР°СЂ")) return "CARD";
+  if (Number(transaction.cashlessAmount || raw.cashlessAmount || raw.cashless_amount || 0) > 0) return "CARD";
+  if (value.includes("cash") || value.includes("нал")) return "CASH";
+  if (value.includes("card") || value.includes("кар")) return "CARD";
   if (Number(transaction.cashAmount || raw.cashAmount || raw.cash_amount || 0) > 0) return "CASH";
   return "CARD";
 }
 
+function reportTransactionDateText(transaction = {}) {
+  const raw = transaction.raw && typeof transaction.raw === "object" ? transaction.raw : {};
+  const value = transaction.occurredAt || transaction.transactionDate || transaction.date || transaction.createdAt ||
+    transaction.time || raw.occurredAt || raw.transactionDate || raw.date || raw.createdAt || raw.time || raw.created_at;
+  const text = String(value || "").trim();
+  if (text) return text.replace(/\.\d{3}Z$/, "").replace(/Z$/, "");
+  const time = getReportTransactionTime(transaction);
+  return time ? new Date(time).toISOString().replace(".000Z", "") : null;
+}
+
 function mapReportTransaction(transaction = {}) {
   const raw = transaction.raw && typeof transaction.raw === "object" ? transaction.raw : {};
-  const time = getReportTransactionTime(transaction);
   return {
-    transactionDate: time ? new Date(time).toISOString().replace(".000Z", "") : null,
+    transactionDate: reportTransactionDateText(transaction),
     status: normalizeReportStatus(transaction),
     amount: Number(transaction.amount ?? raw.amount ?? 0),
     paymentType: normalizeReportPaymentType(transaction),
@@ -3017,18 +3518,219 @@ function mapReportTransaction(transaction = {}) {
   };
 }
 
-async function loadReportTransactions(db, session, clientId, range) {
-  if (!session || !clientId) return [];
+function buildTerminalReportSummary(transactions = []) {
+  return transactions.reduce((summary, transaction) => {
+    const amount = Number(transaction.amount || 0);
+    summary.salesCount += 1;
+    summary.totalAmount += amount;
+    if (transaction.paymentType === "CASH") {
+      summary.cashCount += 1;
+      summary.cashAmount += amount;
+    } else {
+      summary.cashlessCount += 1;
+      summary.cashlessAmount += amount;
+    }
+    return summary;
+  }, {
+    salesCount: 0,
+    totalAmount: 0,
+    cashCount: 0,
+    cashAmount: 0,
+    cashlessCount: 0,
+    cashlessAmount: 0
+  });
+}
+
+function finalizeTerminalReportSummary(summary = {}) {
+  const cashAmount = Number(summary.cashAmount || 0);
+  const cashlessAmount = Number(summary.cashlessAmount || 0);
+  const walletAmount = Number(summary.walletAmount || 0);
+  return {
+    salesCount: Number(summary.salesCount || 0),
+    totalAmount: Number(summary.totalAmount || cashAmount + cashlessAmount + walletAmount),
+    cashCount: Number(summary.cashCount || 0),
+    cashAmount,
+    cashlessCount: Number(summary.cashlessCount || 0),
+    cashlessAmount,
+    walletCount: Number(summary.walletCount || 0),
+    walletAmount,
+    cashAndCashlessAmount: cashAmount + cashlessAmount,
+    currency: summary.currency || "KGS"
+  };
+}
+
+function numberFromReport(value) {
+  if (value == null || value === "") return 0;
+  if (typeof value === "number") return Number.isFinite(value) ? value : 0;
+  const text = String(value).replace(/\s+/g, "").replace(",", ".");
+  const match = text.match(/-?\d+(?:\.\d+)?/);
+  return match ? Number(match[0]) : 0;
+}
+
+function readReportNumber(source = {}, keys = []) {
+  for (const key of keys) {
+    if (source[key] != null) return numberFromReport(source[key]);
+  }
+  return 0;
+}
+
+function normalizeTsoSummaryRow(row = {}) {
+  const totals = Array.isArray(row.total)
+    ? row.total
+    : Array.isArray(row.totals)
+      ? row.totals
+      : [row];
+  const summary = {
+    salesCount: 0,
+    totalAmount: 0,
+    cashCount: 0,
+    cashAmount: 0,
+    cashlessCount: 0,
+    cashlessAmount: 0,
+    walletCount: 0,
+    walletAmount: 0,
+    currency: ""
+  };
+
+  for (const total of totals) {
+    if (!total || typeof total !== "object") continue;
+    summary.currency ||= total.currency || row.currency || "KGS";
+    summary.cashAmount += readReportNumber(total, ["approved_cash_amount", "cash_amount", "cashAmount"]);
+    summary.cashlessAmount += readReportNumber(total, ["approved_cashless_amount", "cashless_amount", "cashlessAmount"]);
+    summary.walletAmount += readReportNumber(total, ["approved_wallet_amount", "wallet_amount", "walletAmount"]);
+    summary.totalAmount += readReportNumber(total, ["approved_amount", "amount", "totalAmount"]);
+    summary.cashCount += readReportNumber(total, ["approved_cash_count", "cash_count", "cashCount"]);
+    summary.cashlessCount += readReportNumber(total, ["approved_cashless_count", "cashless_count", "cashlessCount"]);
+    summary.walletCount += readReportNumber(total, ["approved_wallet_count", "wallet_count", "walletCount"]);
+    summary.salesCount += readReportNumber(total, ["approved_count", "sales_count", "salesCount", "count"]);
+  }
+
+  return finalizeTerminalReportSummary(summary);
+}
+
+function findTsoSummaryUnit(summary = {}, access = {}, terminalKey = "") {
+  const units = Array.isArray(summary.units) ? summary.units : [];
+  const terminal = access?.terminal || {};
+  const wantedUnitIds = new Set([terminal.unitId, terminal.id, terminal.terminalName]
+    .map(value => String(value || "").trim())
+    .filter(Boolean));
+  return units.find((unit) => {
+    if (reportTerminalMatches(unit, terminalKey)) return true;
+    const unitId = String(unit.unit_id || unit.unitId || unit.id || "").trim();
+    return unitId && wantedUnitIds.has(unitId);
+  }) || null;
+}
+
+async function loadTsoReportSummary(access, monthRange, terminalKey) {
+  const client = access?.client || {};
+  const terminal = access?.terminal || {};
+  const tms = String(client.tms || client.orgCode || client.id || terminal.clientOrg || terminal.organization || "").trim();
+  if (!tms) return null;
+
   try {
-    const loaded = await fetchClientTransactionsForSelectedRange(db, session, clientId, {
-      from: range.from,
-      to: range.to,
-      fromValue: range.from.toISOString(),
-      toValue: range.to.toISOString()
+    const api = createVendotekClient();
+    const payload = await api.fetchOrgTransactionsSummary(tms, {
+      from: formatTmsReportDate(monthRange.from),
+      to: formatTmsReportDate(new Date(monthRange.to.getTime() - 1000))
     });
-    if (Array.isArray(loaded)) return loaded;
-    if (Array.isArray(loaded?.transactions)) return loaded.transactions;
-    if (Array.isArray(loaded?.items)) return loaded.items;
+    const row = findTsoSummaryUnit(payload, access, terminalKey);
+    if (!row) return null;
+    return {
+      source: "vendotek-tso",
+      summary: normalizeTsoSummaryRow(row)
+    };
+  } catch (error) {
+    console.warn(`Report API failed to load TSO summary: ${error.message}`);
+    return null;
+  }
+}
+
+async function loadReportTransactions(db, access, range) {
+  const client = access?.client || {};
+  const terminal = access?.terminal || {};
+  const clientId = String(
+    client.id ||
+    client.tms ||
+    client.orgCode ||
+    terminal.clientOrg ||
+    terminal.organization ||
+    "",
+  );
+  const tms = String(
+    client.tms ||
+    client.orgCode ||
+    client.id ||
+    terminal.clientOrg ||
+    terminal.organization ||
+    "",
+  );
+  if (!tms) return [];
+
+  try {
+    let vendotekClient = null;
+    try {
+      vendotekClient = await fetchVendotekClientByOrg(tms, true);
+    } catch (error) {
+      console.warn(`Report API failed to refresh Vendotek client ${tms}: ${error.message}`);
+    }
+
+    const knownTerminals = [
+      ...(Array.isArray(vendotekClient?.terminals) ? vendotekClient.terminals : []),
+      ...(Array.isArray(client.terminals) ? client.terminals : []),
+      terminal,
+    ];
+    const terminalsByUnit = new Map();
+    for (const item of knownTerminals) {
+      if (!item || typeof item !== "object") continue;
+      for (const key of [item.unitId, item.id]) {
+        const normalized = String(key || "").trim();
+        if (normalized) terminalsByUnit.set(normalized, item);
+      }
+    }
+
+    const api = createVendotekClient();
+    const maxPages = Math.max(1, Number(VENDOTEK_TRANSACTION_RANGE_PAGES || 20));
+    let minId = await findVendotekVendStartMinId(api, tms, range);
+    let restarted = minId === 0;
+    const byId = new Map((db.vendotekTransactions?.[clientId] || []).map(item => [String(item.vendotekId), item]));
+    const transactions = [];
+
+    for (let page = 0; page < maxPages; page += 1) {
+      const payload = await api.fetchVends(tms, { minId, restarted });
+      const items = Array.isArray(payload?.items) ? payload.items : [];
+      let pageMinTime = null;
+      for (const item of items) {
+        const normalized = normalizeVendotekTransaction(item, clientId || tms, terminalsByUnit);
+        const time = getTransactionTime(normalized) ?? getRawVendotekTransactionTime(item);
+        if (time != null) pageMinTime = pageMinTime == null ? time : Math.min(pageMinTime, time);
+        byId.set(String(item.id), normalized);
+        if (time != null && time >= range.from.getTime() && time <= range.to.getTime()) {
+          transactions.push(normalized);
+        }
+      }
+
+      if (payload?.next_id == null || !items.length) break;
+      if (pageMinTime != null && pageMinTime > range.to.getTime()) break;
+      minId = Number(payload.next_id);
+      restarted = false;
+    }
+
+    db.vendotekTransactions ||= {};
+    db.vendotekTransactions[clientId || tms] = Array.from(byId.values())
+      .sort((a, b) => new Date(b.occurredAt) - new Date(a.occurredAt));
+    db.vendotekTransactionSync ||= {};
+    db.vendotekTransactionSync[clientId || tms] = {
+      tms,
+      lastSyncAt: new Date().toISOString(),
+      selectedOnly: true,
+      source: "report-api",
+      range: {
+        from: range.from.toISOString(),
+        to: range.to.toISOString()
+      }
+    };
+
+    return transactions;
   } catch (error) {
     console.warn("Report API failed to refresh transactions:", error.message);
   }
@@ -3036,14 +3738,30 @@ async function loadReportTransactions(db, session, clientId, range) {
 }
 
 function getCachedReportTransactions(db, client, terminal) {
-  return [
-    ...(Array.isArray(db.transactions) ? db.transactions : []),
-    ...(Array.isArray(db.receipts) ? db.receipts : []),
-    ...(Array.isArray(client?.transactions) ? client.transactions : []),
-    ...(Array.isArray(client?.receipts) ? client.receipts : []),
-    ...(Array.isArray(terminal?.transactions) ? terminal.transactions : []),
-    ...(Array.isArray(terminal?.receipts) ? terminal.receipts : [])
-  ];
+  const clientIds = new Set([
+    client?.id,
+    client?.tms,
+    client?.orgCode,
+    terminal?.clientId,
+    terminal?.clientOrg,
+    terminal?.organization,
+  ].map(value => String(value || "").trim()).filter(Boolean));
+  const result = [];
+  const append = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) result.push(item);
+  };
+
+  if (db.vendotekTransactions && typeof db.vendotekTransactions === "object") {
+    for (const clientId of clientIds) append(db.vendotekTransactions[clientId]);
+  }
+  append(db.transactions);
+  append(db.receipts);
+  append(client?.transactions);
+  append(client?.receipts);
+  append(terminal?.transactions);
+  append(terminal?.receipts);
+  return result;
 }
 
 async function handleTerminalReportApi(req, res, url) {
@@ -3065,15 +3783,26 @@ async function handleTerminalReportApi(req, res, url) {
   }
 
   const terminalKey = normalizeReportTerminalKey(terminalNumber);
-  const range = { from: dateFrom, to: new Date() };
-  const fresh = [];
+  const monthRange = buildReportMonthRange(dateFrom);
+  const dateToResult = parseReportDateTo(url);
+  if (dateToResult?.invalid) {
+    sendJson(res, 400, { code: "REPORT002", message: REPORT_DATE_MESSAGE, error: REPORT_DATE_MESSAGE });
+    return true;
+  }
+  if (!reportDateToFitsMonth(dateToResult?.date, monthRange)) {
+    sendJson(res, 400, { code: "REPORT003", message: REPORT_RANGE_MESSAGE, error: REPORT_RANGE_MESSAGE });
+    return true;
+  }
+  const fetchRange = { from: monthRange.from, to: monthRange.fetchTo };
+  const fresh = await loadReportTransactions(db, access, fetchRange);
+  if (fresh.length) writeDb(db);
   const cached = getCachedReportTransactions(db, access.client, access.terminal);
   const seen = new Set();
-  const transactions = [...fresh, ...cached]
+  const transactions = fresh.concat(cached)
     .filter((transaction) => reportTransactionMatchesTerminal(transaction, terminalKey))
     .filter((transaction) => {
       const time = getReportTransactionTime(transaction);
-      return time >= range.from.getTime() && time <= range.to.getTime();
+      return time >= monthRange.from.getTime() && time < monthRange.to.getTime();
     })
     .sort((a, b) => getReportTransactionTime(a) - getReportTransactionTime(b))
     .map(mapReportTransaction)
@@ -3084,7 +3813,36 @@ async function handleTerminalReportApi(req, res, url) {
       return true;
     });
 
-  sendJson(res, 200, { transactions });
+  const fallbackSummary = finalizeTerminalReportSummary(buildTerminalReportSummary(transactions));
+  const tso = await loadTsoReportSummary(access, monthRange, terminalKey);
+  const summary = tso?.summary || fallbackSummary;
+  const includeTransactions = ["1", "true", "yes"].includes(String(url.searchParams.get("includeTransactions") || "").toLowerCase());
+
+  const payload = {
+    reportType: "TSO",
+    terminalNumber,
+    terminal: {
+      unitId: String(access.terminal?.unitId || access.terminal?.id || ""),
+      serialNumber: String(access.terminal?.serialNumber || access.terminal?.sn || terminalNumber),
+      name: access.terminal?.address || access.terminal?.name || ""
+    },
+    totals: {
+      cashAmount: summary.cashAmount,
+      cashlessAmount: summary.cashlessAmount,
+      totalAmount: summary.cashAndCashlessAmount,
+      currency: summary.currency
+    },
+    summary,
+    transactionsCount: transactions.length,
+    source: tso?.source || "vendotek-vend-calculated",
+    period: {
+      month: monthRange.month,
+      dateFrom: monthRange.dateFrom,
+      dateTo: monthRange.dateTo
+    }
+  };
+  if (includeTransactions) payload.transactions = transactions;
+  sendJson(res, 200, payload);
   return true;
 }
 
@@ -3183,6 +3941,7 @@ function addProcessedQrPayment(db, qrPayment, webhookPayload = {}) {
     note: provider === "bepay" ? "QR BePay" : "QR payment"
   };
   client.payments.push(payment);
+  addPaymentNotification(db, client, payment);
   return payment;
 }
 
@@ -3218,16 +3977,44 @@ async function login(req, res) {
     };
   } else {
     const client = createVendotekClient({ email, password, apiKey: "" });
-    auth = await client.authenticate();
+    try {
+      auth = await client.authenticate();
+      if (!isAdmin) {
+        try {
+          const vendotekClients = await client.fetchClients();
+          auth.vendotekClients = vendotekClients;
+          auth.vendotekApiKey = client.apiKey || "";
+          auth.env = {
+            ...(auth.env || {}),
+            distributees: uniqueStrings([
+              ...((auth.env && Array.isArray(auth.env.distributees)) ? auth.env.distributees : []),
+              ...vendotekClients.flatMap(client => clientIdentityKeys(client))
+            ])
+          };
+        } catch (vendotekLoadError) {
+          console.warn(`Vendotek client terminal preload failed for ${email}: ${vendotekLoadError.message}`);
+        }
+      }
+    } catch (error) {
+      const vendotekMessage = String(error?.message || "");
+      if (vendotekMessage.includes("Vendotek 403")) {
+        auth = buildLocalClientAuth(readDb(), email) || buildEmptyClientAuth(email);
+      } else {
+        throw error;
+      }
+    }
   }
 
-  const session = buildSession(email, auth.self, auth.env);
+  const session = buildSession(email, auth.self, auth.env, {
+    vendotekApiKey: auth.vendotekApiKey,
+    vendotekClients: auth.vendotekClients
+  });
   sessions.set(session.id, session);
   const db = readDb();
   db.sessions[session.id] = session;
   writeDb(db);
 
-  sendJson(res, 200, { user: publicSession(session) }, {
+  sendJson(res, 200, { user: publicSession(session), sessionId: session.id }, {
     "Set-Cookie": buildSessionCookie(session.id)
   });
 }
@@ -3437,7 +4224,7 @@ function startQrStatusPolling() {
   setInterval(refreshPendingQrPayments, BEPAY_QR_STATUS_POLL_MS).unref();
 }
 
-function buildSession(email, self, env) {
+function buildSession(email, self, env, options = {}) {
   const now = Date.now();
   const role = email.toLowerCase() === ADMIN_EMAIL ? "admin" : "client";
   const allowedOrgs = role === "admin" ? [] : extractAllowedOrgs(self, env);
@@ -3448,15 +4235,97 @@ function buildSession(email, self, env) {
     name: self?.name || email,
     organization: normalizeOrganization(self?.organization),
     allowedOrgs,
+    vendotekApiKey: role === "admin" ? "" : String(options.vendotekApiKey || ""),
+    vendotekClients: role === "admin" ? [] : sanitizeSessionVendotekClients(options.vendotekClients),
     createdAt: new Date(now).toISOString(),
     expiresAt: new Date(now + SESSION_MAX_AGE_SECONDS * 1000).toISOString()
   };
 }
 
+function sanitizeSessionVendotekClients(clients = []) {
+  return (Array.isArray(clients) ? clients : []).map(client => ({
+    id: client.id || client.orgCode || "",
+    name: client.name || client.id || "",
+    orgCode: client.orgCode || client.id || "",
+    legalName: client.legalName || "",
+    contact: client.contact || "",
+    city: client.city || "",
+    terminals: Array.isArray(client.terminals) ? client.terminals : []
+  }));
+}
+
+function buildLocalClientAuth(db, login) {
+  const client = findLocalClientByLogin(db, login);
+  if (!client) return null;
+  const orgName = client.tms || client.id;
+  return {
+    self: {
+      name: client.name || client.vendotekName || login,
+      organization: {
+        name: orgName,
+        display_name: client.name || client.vendotekName || orgName
+      }
+    },
+    env: {
+      distributees: clientIdentityKeys(client)
+        .filter(Boolean)
+        .map(String)
+    }
+  };
+}
+
+function buildEmptyClientAuth(login) {
+  return {
+    self: {
+      name: login,
+      organization: null
+    },
+    env: {
+      distributees: []
+    }
+  };
+}
+
+function findLocalClientByLogin(db, login) {
+  const needle = normalizeLoginToken(login);
+  const emailNeedle = normalizeEmail(login);
+  if (!needle) return null;
+
+  return (db.clients || []).find(client => {
+    if (emailNeedle && normalizeEmail(client.clientEmail) === emailNeedle) return true;
+    const tokens = [
+      client.id,
+      client.tms,
+      client.orgCode,
+      client.vendotekName,
+      client.clientEmail,
+      client.name,
+      client.legalName,
+      client.inn,
+      client.ownerPhone,
+      client.extraPhone,
+      client.contact
+    ];
+    return tokens.some(value => normalizeLoginToken(value) === needle);
+  }) || null;
+}
+
+function normalizeLoginToken(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\+/, "")
+    .replace(/[\s()[\]{}_.-]+/g, "");
+}
+
+function normalizeEmail(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
 function extractAllowedOrgs(self, env) {
   const fromEnv = Array.isArray(env?.distributees) ? env.distributees : [];
   const org = normalizeOrganization(self?.organization);
-  return Array.from(new Set([org?.name, ...fromEnv].filter(Boolean)));
+  return uniqueStrings([org?.name, org?.displayName, ...fromEnv]);
 }
 
 function normalizeOrganization(organization) {
@@ -3480,7 +4349,8 @@ function publicSession(session) {
 
 function getSession(req) {
   const cookies = parseCookies(req.headers.cookie || "");
-  const sessionId = cookies.tb_session;
+  const headerSessionId = String(req.headers["x-session-id"] || "").trim();
+  const sessionId = headerSessionId || cookies.tb_session;
   if (!sessionId) return null;
   const memorySession = sessions.get(sessionId);
   if (memorySession) return isSessionActive(memorySession) ? memorySession : expireSession(sessionId);
@@ -3537,7 +4407,9 @@ function logout(req, res) {
 }
 
 function buildSessionCookie(sessionId, maxAgeSeconds = SESSION_MAX_AGE_SECONDS) {
-  const secure = process.env.COOKIE_SECURE === "true" || process.env.NODE_ENV === "production";
+  const secure = process.env.COOKIE_SECURE === "false"
+    ? false
+    : process.env.COOKIE_SECURE === "true" || process.env.NODE_ENV === "production";
   return `tb_session=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure ? "; Secure" : ""}`;
 }
 
@@ -3563,6 +4435,7 @@ function assertSameOrigin(req, url) {
   if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return null;
   const origin = req.headers.origin;
   if (!origin) return null;
+  if (CORS_ALLOWED_ORIGINS.includes(origin)) return null;
   try {
     const originUrl = new URL(origin);
     const host = req.headers["x-forwarded-host"] || req.headers.host;
@@ -3574,6 +4447,21 @@ function assertSameOrigin(req, url) {
 
 function canManageClient(session, clientId) {
   return session.role === "admin" || (session.allowedOrgs || []).includes(clientId);
+}
+
+function canManageLocalClient(session, client = {}) {
+  if (session?.role === "admin") return true;
+  if (normalizeEmail(session?.email) && normalizeEmail(client.clientEmail) === normalizeEmail(session.email)) {
+    return true;
+  }
+  const allowed = session?.allowedOrgs || [];
+  if (!allowed.length) return false;
+  const allowedExact = new Set(allowed.map(value => String(value || "").trim()).filter(Boolean));
+  const allowedNormalized = new Set(allowed.map(normalizeLoginToken).filter(Boolean));
+  return clientIdentityKeys(client).some(key => {
+    const text = String(key || "").trim();
+    return allowedExact.has(text) || allowedNormalized.has(normalizeLoginToken(text));
+  });
 }
 
 function canAccessTask(session, task) {
@@ -3631,7 +4519,1092 @@ function listNotifications(db, session) {
   return (db.notifications || [])
     .slice()
     .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
-    .slice(0, 20);
+    .slice(0, 100);
+}
+
+const REGISTRATION_CLIENT_TYPES = new Set(["ip", "osoo"]);
+const REGISTRATION_CONTRACT_TYPES = new Set(["rent", "service"]);
+const REGISTRATION_DOC_TYPES = {
+  passport_front: "Паспорт, лицевая сторона",
+  passport_back: "Паспорт, оборотная сторона",
+  ip_certificate: "Свидетельство ИП",
+  patent: "Патент",
+  sti_024: "СТИ-024",
+  bank_details: "Банковские реквизиты",
+  charter: "Устав",
+  registration_decision: "Решение о регистрации",
+  director_appointment: "Приказ о назначении директора",
+  director_passport: "Паспорт директора",
+  founder_passport: "Паспорт учредителя",
+  other: "Другой документ"
+};
+
+function registrationError(statusCode, message) {
+  const error = new Error(message);
+  error.statusCode = statusCode;
+  return error;
+}
+
+function parseJsonField(value, fallback) {
+  if (value === undefined || value === null || value === "") return fallback;
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return fallback;
+  }
+}
+
+function cleanRegistrationObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (item === undefined || item === null) continue;
+    result[key] = typeof item === "string" ? clampText(item, 2000) : item;
+  }
+  return result;
+}
+
+function normalizeRegistrationInput(body = {}) {
+  const clientType = REGISTRATION_CLIENT_TYPES.has(String(body.clientType || "").toLowerCase())
+    ? String(body.clientType).toLowerCase()
+    : "ip";
+  const contractType = REGISTRATION_CONTRACT_TYPES.has(String(body.contractType || "").toLowerCase())
+    ? String(body.contractType).toLowerCase()
+    : "service";
+  return {
+    clientType,
+    contractType,
+    status: ["draft", "ready"].includes(String(body.status || "")) ? String(body.status) : "draft",
+    step: Math.max(1, Math.min(9, Number(body.step || 1))),
+    client: cleanRegistrationObject(parseJsonField(body.client, body.client || {})),
+    director: cleanRegistrationObject(parseJsonField(body.director, body.director || {})),
+    bank: cleanRegistrationObject(parseJsonField(body.bank, body.bank || {})),
+    founders: Array.isArray(parseJsonField(body.founders, [])) ? parseJsonField(body.founders, []).map(cleanRegistrationObject) : [],
+    terminals: Array.isArray(parseJsonField(body.terminals, [])) ? parseJsonField(body.terminals, []).map(cleanRegistrationObject) : [],
+    contractNumber: body.contractNumber === undefined ? undefined : clampText(body.contractNumber, 80),
+    notes: clampText(body.notes, 3000)
+  };
+}
+
+function publicRegistration(registration = {}) {
+  return {
+    id: registration.id,
+    clientType: registration.clientType,
+    contractType: registration.contractType,
+    contractNumber: registration.contractNumber || registration.client?.contractNumber || "",
+    status: registration.status,
+    step: registration.step,
+    client: registration.client || {},
+    director: registration.director || {},
+    bank: registration.bank || {},
+    founders: registration.founders || [],
+    terminals: registration.terminals || [],
+    documents: (registration.documents || []).map(document => ({
+      id: document.id,
+      docType: document.docType,
+      docTypeLabel: REGISTRATION_DOC_TYPES[document.docType] || REGISTRATION_DOC_TYPES.other,
+      fileName: document.fileName,
+      mimeType: document.mimeType,
+      size: document.size,
+      extractedText: document.extractedText || "",
+      extractedFields: document.extractedFields || {},
+      uploadedAt: document.uploadedAt
+    })),
+    generated: (registration.generated || []).map(document => ({
+      id: document.id,
+      type: document.type,
+      title: document.title,
+      contractNumber: document.contractNumber || "",
+      fileName: document.fileName,
+      size: document.size,
+      generatedAt: document.generatedAt,
+      downloadUrl: `/api/registrations/${encodeURIComponent(registration.id)}/generated/${encodeURIComponent(document.id)}/download`
+    })),
+    notes: registration.notes || "",
+    createdAt: registration.createdAt,
+    updatedAt: registration.updatedAt,
+    createdBy: registration.createdBy,
+    updatedBy: registration.updatedBy
+  };
+}
+
+function findRegistration(db, registrationId) {
+  return (db.clientRegistrations || []).find(registration => registration.id === registrationId);
+}
+
+function listRegistrations(db) {
+  return (db.clientRegistrations || [])
+    .slice()
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0))
+    .map(publicRegistration);
+}
+
+function upsertRegistration(db, session, registrationId, body = {}) {
+  if (session.role !== "admin") throw registrationError(403, "Нет доступа");
+  const input = normalizeRegistrationInput(body);
+  const now = new Date().toISOString();
+  let registration = registrationId ? findRegistration(db, registrationId) : null;
+  if (!registration && registrationId) throw registrationError(404, "Регистрация не найдена");
+  if (input.contractNumber === undefined) delete input.contractNumber;
+
+  if (!registration) {
+    registration = {
+      id: `registration-${crypto.randomUUID()}`,
+      documents: [],
+      generated: [],
+      createdAt: now,
+      createdBy: session.email
+    };
+    db.clientRegistrations ||= [];
+    db.clientRegistrations.push(registration);
+  }
+
+  Object.assign(registration, input, {
+    documents: registration.documents || [],
+    generated: registration.generated || [],
+    updatedAt: now,
+    updatedBy: session.email
+  });
+  return registration;
+}
+
+function validateRegistrationReady(registration = {}) {
+  const missing = [];
+  const client = registration.client || {};
+  if (!client.name && !client.fullName) missing.push("наименование клиента");
+  if (!client.email) missing.push("email");
+  if (!client.phone) missing.push("телефон");
+  if (!registration.bank?.account) missing.push("расчетный счет");
+  if (!registration.bank?.bank) missing.push("банк");
+  if (!(registration.terminals || []).length) missing.push("терминалы");
+  for (const [index, terminal] of (registration.terminals || []).entries()) {
+    if (!terminal.serialNumber) missing.push(`серийный номер терминала ${index + 1}`);
+    if (!terminal.commissioningDate) missing.push(`дата ввода терминала ${index + 1}`);
+  }
+  if (missing.length) throw registrationError(400, `Заполните обязательные поля: ${missing.join(", ")}`);
+}
+
+function extractRegistrationFields(docType, text = "") {
+  const normalized = String(text || "").replace(/\s+/g, " ").trim();
+  const fields = {};
+  const inn = normalized.match(/(?:ИНН|INN)\D{0,12}(\d{10,14})/i);
+  const okpo = normalized.match(/(?:ОКПО|OKPO)\D{0,12}(\d{4,12})/i);
+  const bik = normalized.match(/(?:БИК|BIK)\D{0,12}(\d{6,12})/i);
+  const account = normalized.match(/(?:счет|сч[.\s]*№|account|IBAN)\D{0,16}([A-Z]{0,2}\d{12,24})/i);
+  const date = normalized.match(/(\d{2}[./-]\d{2}[./-]\d{4})/);
+  if (inn) fields.inn = inn[1];
+  if (okpo) fields.okpo = okpo[1];
+  if (bik) fields.bik = bik[1];
+  if (account) fields.account = account[1];
+  if (date) fields.date = date[1];
+  if (docType.includes("passport")) {
+    const passport = normalized.match(/(?:паспорт|ID)\D{0,20}([A-ZА-Я]{1,3}\s?\d{5,9})/i);
+    if (passport) fields.passportNumber = passport[1];
+  }
+  return fields;
+}
+
+async function extractRegistrationText(file) {
+  const extension = getFileExtension(file.fileName);
+  if (extension === "txt") return file.buffer.toString("utf8").slice(0, 6000);
+  if (extension === "docx") {
+    try {
+      const result = await mammoth.extractRawText({ buffer: file.buffer });
+      return String(result.value || "").slice(0, 6000);
+    } catch {
+      return "";
+    }
+  }
+  if (extension === "pdf") {
+    return clampText(file.fileName, 400);
+  }
+  return clampText(file.fileName, 400);
+}
+
+async function storeRegistrationDocument(db, session, registrationId, body = {}) {
+  if (session.role !== "admin") throw registrationError(403, "Нет доступа");
+  const registration = findRegistration(db, registrationId);
+  if (!registration) throw registrationError(404, "Регистрация не найдена");
+  const file = (body.files || []).find(item => item.fieldName === "file") || (body.files || [])[0];
+  if (!file?.buffer?.length) throw registrationError(400, "Выберите файл документа");
+  const docType = REGISTRATION_DOC_TYPES[body.docType] ? body.docType : "other";
+  assertAllowedUpload(file, {
+    allowedExtensions: ["pdf", "jpg", "jpeg", "png", "doc", "docx", "txt"],
+    allowedMimePrefixes: [],
+    maxBytes: REGISTRATION_DOC_MAX_BYTES
+  });
+
+  fs.mkdirSync(REGISTRATION_DOCS_DIR, { recursive: true });
+  const extension = path.extname(file.fileName || "").slice(0, 16) || ".bin";
+  const storedName = `${crypto.randomUUID()}${extension}`;
+  fs.writeFileSync(path.join(REGISTRATION_DOCS_DIR, storedName), file.buffer);
+  const extractedText = await extractRegistrationText(file);
+  const now = new Date().toISOString();
+  const document = {
+    id: `registration-doc-${crypto.randomUUID()}`,
+    docType,
+    fileName: clampText(file.fileName || storedName, 180),
+    storedName,
+    mimeType: file.mimeType || "application/octet-stream",
+    size: file.buffer.length,
+    extractedText,
+    extractedFields: extractRegistrationFields(docType, extractedText),
+    uploadedAt: now,
+    uploadedBy: session.email
+  };
+  registration.documents ||= [];
+  registration.documents.push(document);
+  registration.updatedAt = now;
+  registration.updatedBy = session.email;
+  return document;
+}
+
+function xmlEscape(value = "") {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function docxParagraph(text = "", bold = false) {
+  const b = bold ? "<w:rPr><w:b/></w:rPr>" : "";
+  return `<w:p><w:r>${b}<w:t xml:space="preserve">${xmlEscape(text)}</w:t></w:r></w:p>`;
+}
+
+function createSimpleDocxBuffer(lines = []) {
+  const zip = new AdmZip();
+  zip.addFile("[Content_Types].xml", Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`, "utf8"));
+  zip.addFile("_rels/.rels", Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`, "utf8"));
+  zip.addFile("word/_rels/document.xml.rels", Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>`, "utf8"));
+  const body = lines.map((line, index) => docxParagraph(line.text || line, Boolean(line.bold || index === 0))).join("");
+  zip.addFile("word/document.xml", Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="850" w:bottom="1134" w:left="850"/></w:sectPr></w:body></w:document>`, "utf8"));
+  return zip.toBuffer();
+}
+
+function firstFilled(...values) {
+  for (const value of values) {
+    const text = String(value ?? "").trim();
+    if (text) return text;
+  }
+  return "-";
+}
+
+function dateRu(value = new Date()) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? new Date().toLocaleDateString("ru-RU") : date.toLocaleDateString("ru-RU");
+}
+
+const CONTRACT_DATE_MONTHS_RU = [
+  "января",
+  "февраля",
+  "марта",
+  "апреля",
+  "мая",
+  "июня",
+  "июля",
+  "августа",
+  "сентября",
+  "октября",
+  "ноября",
+  "декабря"
+];
+
+function registrationContractDateParts(value = new Date()) {
+  const input = value instanceof Date ? value : new Date(value || Date.now());
+  const date = Number.isNaN(input.getTime()) ? new Date() : input;
+  const formatted = new Intl.DateTimeFormat("ru-RU", {
+    timeZone: "Asia/Bishkek",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric"
+  }).format(date);
+  const [dayRaw = "", monthRaw = "", yearRaw = ""] = formatted.split(".");
+  const dayNumber = Number(dayRaw) || date.getDate();
+  const monthNumber = Math.max(1, Math.min(12, Number(monthRaw) || date.getMonth() + 1));
+  const year = yearRaw || String(date.getFullYear());
+  const day = String(dayNumber);
+  const dayPadded = String(dayNumber).padStart(2, "0");
+  const monthPadded = String(monthNumber).padStart(2, "0");
+  const monthName = CONTRACT_DATE_MONTHS_RU[monthNumber - 1];
+  return {
+    day,
+    dayPadded,
+    dayQuoted: `«${day}»`,
+    monthName,
+    monthPadded,
+    year,
+    short: `${dayPadded}.${monthPadded}.${year}`,
+    long: `«${day}» ${monthName} ${year} г.`
+  };
+}
+
+function registrationClientName(registration = {}) {
+  const client = registration.client || {};
+  const director = registration.director || {};
+  return firstFilled(client.fullName, client.name, client.shortName, client.companyName, director.fullName);
+}
+
+function registrationRequisites(registration = {}) {
+  const client = registration.client || {};
+  const bank = registration.bank || {};
+  const director = registration.director || {};
+  const contractDateParts = registrationContractDateParts();
+  return {
+    clientName: registrationClientName(registration),
+    clientType: registration.clientType === "osoo" ? "ОсОО" : "ИП",
+    contractType: registration.contractType === "rent" ? "Аренда" : "Сервис",
+    contractNumber: firstFilled(client.contractNumber, client.contractNo, client.agreementNumber, registration.contractNumber),
+    contractDate: contractDateParts.long,
+    contractDateText: contractDateParts.long,
+    contractDateShort: contractDateParts.short,
+    contractDay: contractDateParts.day,
+    contractDayPadded: contractDateParts.dayPadded,
+    contractDayQuoted: contractDateParts.dayQuoted,
+    contractMonth: contractDateParts.monthName,
+    contractMonthPadded: contractDateParts.monthPadded,
+    contractYear: contractDateParts.year,
+    inn: firstFilled(client.inn, bank.inn),
+    pin: firstFilled(client.pin),
+    phone: firstFilled(client.phone, client.ownerPhone),
+    extraPhone: firstFilled(client.extraPhone, client.additionalPhone),
+    email: firstFilled(client.email),
+    legalAddress: firstFilled(client.legalAddress, client.address),
+    actualAddress: firstFilled(client.actualAddress, client.tradeAddress, client.address),
+    bankName: firstFilled(bank.bank, bank.name),
+    bik: firstFilled(bank.bik),
+    account: firstFilled(bank.account, bank.settlementAccount, bank.rs),
+    directorName: firstFilled(director.fullName, client.directorName)
+  };
+}
+
+function escapeRegex(value = "") {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function escapeXmlText(value = "") {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+function unescapeXmlText(value = "") {
+  return String(value ?? "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+function replaceDocxTextRunRange(xml, startIndex, endIndex, value) {
+  let index = 0;
+  return xml.replace(/<w:t([^>]*)>([\s\S]*?)<\/w:t>/g, (match, attrs) => {
+    const currentIndex = index;
+    index += 1;
+    if (currentIndex < startIndex || currentIndex > endIndex) return match;
+    return `<w:t${attrs}>${currentIndex === startIndex ? escapeXmlText(value) : ""}</w:t>`;
+  });
+}
+
+function fillDocxContractDateLine(xml, req = {}) {
+  const dateText = req.contractDateText || req.contractDate || "";
+  if (!dateText) return xml;
+  const nodes = [];
+  xml.replace(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g, (match, text) => {
+    nodes.push({ text: unescapeXmlText(text) });
+    return match;
+  });
+  if (!nodes.length) return xml;
+
+  const cityIndex = nodes.findIndex((node) => /Бишкек/i.test(node.text));
+  const start = cityIndex >= 0 ? cityIndex + 1 : 0;
+  const limit = Math.min(nodes.length, start + 180);
+  let yearIndex = -1;
+  for (let i = start; i < limit; i += 1) {
+    if (/20\d{2}/.test(nodes[i].text)) {
+      yearIndex = i;
+      break;
+    }
+  }
+  if (yearIndex < 0) return xml;
+
+  let dateStartIndex = -1;
+  for (let i = Math.max(start, yearIndex - 50); i <= yearIndex; i += 1) {
+    if (/[«»]/.test(nodes[i].text) || /_{2,}/.test(nodes[i].text)) {
+      dateStartIndex = i;
+      break;
+    }
+  }
+  if (dateStartIndex < 0) dateStartIndex = yearIndex;
+
+  let dateEndIndex = yearIndex;
+  for (let i = yearIndex + 1; i < Math.min(nodes.length, yearIndex + 6); i += 1) {
+    if (/^\s*г\.?\s*$/.test(nodes[i].text)) {
+      dateEndIndex = i;
+      break;
+    }
+  }
+
+  return replaceDocxTextRunRange(xml, dateStartIndex, dateEndIndex, dateText);
+}
+
+function fillDocxLabelValue(xml, fromIndex, label, value) {
+  const variants = [label];
+  if (label.endsWith(":")) variants.push(`${label.slice(0, -1)} `);
+  const startAt = Math.max(0, Number(fromIndex) || 0);
+  const safeValue = escapeXmlText(firstFilled(value, "-"));
+
+  for (const variant of variants) {
+    const safeLabel = escapeXmlText(variant);
+    const labelIndex = xml.indexOf(safeLabel, startAt);
+    if (labelIndex === -1) continue;
+
+    const insertAt = labelIndex + safeLabel.length;
+    const lookAhead = xml.slice(insertAt, insertAt + 500);
+    if (lookAhead.includes(safeValue)) return xml;
+    if (/^\s*[^<\s]/.test(lookAhead)) return xml;
+    return `${xml.slice(0, insertAt)} ${safeValue}${xml.slice(insertAt)}`;
+  }
+  return xml;
+}
+
+function docxPlainText(xml = "") {
+  return Array.from(String(xml).matchAll(/<w:t[^>]*>([\s\S]*?)<\/w:t>/g))
+    .map(match => unescapeXmlText(match[1]))
+    .join("");
+}
+
+function replaceDocxParagraphByText(xml, predicate, value) {
+  return String(xml).replace(/<w:p\b[\s\S]*?<\/w:p>/g, (paragraphXml) => {
+    const text = docxPlainText(paragraphXml).replace(/\s+/g, " ").trim();
+    if (!predicate(text)) return paragraphXml;
+    return value ? docxParagraph(value) : "";
+  });
+}
+
+function replaceDocxRunSequences(xml, predicate, value, maxRuns = 16) {
+  const nodes = [];
+  String(xml).replace(/<w:t([^>]*)>([\s\S]*?)<\/w:t>/g, (match, attrs, text, offset) => {
+    nodes.push({ offset, text: unescapeXmlText(text) });
+    return match;
+  });
+  const ranges = [];
+  for (let index = 0; index < nodes.length; index += 1) {
+    let combined = "";
+    for (let end = index; end < Math.min(nodes.length, index + maxRuns); end += 1) {
+      combined += nodes[end].text;
+      if (predicate(combined)) {
+        ranges.push([index, end]);
+        index = end;
+        break;
+      }
+    }
+  }
+
+  let result = xml;
+  for (const [start, end] of ranges.reverse()) {
+    result = replaceDocxTextRunRange(result, start, end, value);
+  }
+  return result;
+}
+
+function replaceDocxCellText(cellXml, value = "") {
+  const safeValue = escapeXmlText(value);
+  if (/<w:t\b/.test(cellXml)) {
+    let replaced = false;
+    return cellXml.replace(/<w:t([^>]*)>([\s\S]*?)<\/w:t>/g, (match, attrs) => {
+      if (replaced) return `<w:t${attrs}></w:t>`;
+      replaced = true;
+      return `<w:t${attrs}>${safeValue}</w:t>`;
+    });
+  }
+  return cellXml.replace("</w:tc>", `<w:p><w:r><w:t xml:space="preserve">${safeValue}</w:t></w:r></w:p></w:tc>`);
+}
+
+function docxDomText(element) {
+  if (!element) return "";
+  const values = [];
+  const walk = (node) => {
+    if (node.nodeName === "w:t") values.push(node.textContent || "");
+    for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
+  };
+  walk(element);
+  return values.join("");
+}
+
+function setDocxDomText(element, value = "") {
+  if (!element) return false;
+  const textNodes = [];
+  const walk = (node) => {
+    if (node.nodeName === "w:t") textNodes.push(node);
+    for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
+  };
+  walk(element);
+  if (!textNodes.length) {
+    const doc = element.ownerDocument;
+    const paragraph = doc.createElement("w:p");
+    const run = doc.createElement("w:r");
+    const text = doc.createElement("w:t");
+    text.setAttribute("xml:space", "preserve");
+    text.appendChild(doc.createTextNode(String(value ?? "")));
+    run.appendChild(text);
+    paragraph.appendChild(run);
+    element.appendChild(paragraph);
+    return true;
+  }
+  textNodes.forEach((node, index) => {
+    node.setAttribute("xml:space", "preserve");
+    while (node.firstChild) node.removeChild(node.firstChild);
+    node.appendChild(node.ownerDocument.createTextNode(index === 0 ? String(value ?? "") : ""));
+  });
+  return true;
+}
+
+function replaceDocxDomText(element, replacements = []) {
+  if (!element) return;
+  const walk = (node) => {
+    if (node.nodeName === "w:t") {
+      let text = node.textContent || "";
+      for (const [needle, value] of replacements) {
+        text = text.split(needle).join(String(value ?? ""));
+      }
+      if (text !== node.textContent) {
+        node.setAttribute("xml:space", "preserve");
+        while (node.firstChild) node.removeChild(node.firstChild);
+        node.appendChild(node.ownerDocument.createTextNode(text));
+      }
+    }
+    for (let child = node.firstChild; child; child = child.nextSibling) walk(child);
+  };
+  walk(element);
+}
+
+function registrationNameWithoutType(req = {}) {
+  const clientName = String(req.clientName || "").trim();
+  const clientType = String(req.clientType || "").trim();
+  if (!clientName || !clientType) return clientName;
+  return clientName.replace(new RegExp(`^${escapeRegex(clientType)}\\s+`, "iu"), "").trim() || clientName;
+}
+
+function serviceContractIntro(registration = {}, req = {}) {
+  const cleanName = registrationNameWithoutType(req);
+  if (registration.clientType === "osoo") {
+    return `${req.clientName}, именуемое в дальнейшем «Заказчик», в лице директора ${req.directorName}, действующего на основании Устава, с одной стороны, и Общество с ограниченной ответственностью «Платежные терминалы», именуемое в дальнейшем «Исполнитель» в лице генерального директора Шишкина Виктора Валерьевича, действующего на основании Устава, с другой стороны, совместно именуемые «Стороны», заключили настоящий Договор о нижеследующем:`;
+  }
+  return `Индивидуальный предприниматель ${cleanName}, именуемый в дальнейшем «Заказчик», с одной стороны, и Общество с ограниченной ответственностью «Платежные терминалы», именуемое в дальнейшем «Исполнитель» в лице генерального директора Шишкина Виктора Валерьевича, действующего на основании Устава, с другой стороны, совместно именуемые «Стороны», заключили настоящий Договор о нижеследующем:`;
+}
+
+function serviceContractFullRequisites(req = {}) {
+  return [
+    "Заказчик:",
+    req.clientType,
+    req.clientName,
+    `ИНН: ${req.inn}`,
+    `УГНС: ${req.ugns}`,
+    `ОКПО: ${req.okpo}`,
+    `Адрес: ${req.legalAddress}`,
+    `Р/с: ${req.account}`,
+    `Банк: ${req.bankName}`,
+    `БИК: ${req.bik}`,
+    "",
+    `______________/ ${req.directorName}/`,
+    "М.П."
+  ].join("\n");
+}
+
+function serviceContractSignature(req = {}) {
+  return [
+    "Заказчик:",
+    req.clientType,
+    req.clientName,
+    "",
+    `________________/ ${req.directorName}/`
+  ].join("\n");
+}
+
+function fillServiceContractTables(doc, registration = {}, req = {}) {
+  const tables = Array.from(doc.getElementsByTagName("w:tbl"));
+  for (const table of tables) {
+    const tableText = docxDomText(table);
+    if (tableText.includes("Заказчик") && tableText.includes("Исполнитель")) {
+      const firstCell = table.getElementsByTagName("w:tc")[0];
+      if (firstCell) {
+        const targetText = tableText.includes("Р/с") || tableText.includes("БИК")
+          ? serviceContractFullRequisites(req)
+          : serviceContractSignature(req);
+        setDocxDomText(firstCell, targetText);
+      }
+    }
+
+    if (!tableText.includes("Наименование оборудования") || !tableText.includes("серийный №")) continue;
+    const terminals = Array.isArray(registration.terminals) ? registration.terminals : [];
+    const rows = Array.from(table.getElementsByTagName("w:tr"));
+    rows.slice(1).forEach((row, rowIndex) => {
+      const terminal = terminals[rowIndex];
+      const cells = Array.from(row.getElementsByTagName("w:tc"));
+      if (cells.length < 5) return;
+      if (!terminal) {
+        setDocxDomText(cells[3], "");
+        setDocxDomText(cells[4], "");
+        return;
+      }
+      setDocxDomText(cells[1], firstFilled(terminal.equipmentName, terminal.name, "POS терминал"));
+      setDocxDomText(cells[2], firstFilled(terminal.model, terminal.terminalModel, "Vendotek VN"));
+      setDocxDomText(cells[3], firstFilled(terminal.serialNumber, terminal.sn, terminal.tid, ""));
+      setDocxDomText(cells[4], terminal.commissioningDate ? dateRu(terminal.commissioningDate) : "");
+    });
+  }
+}
+
+function replaceDocxCustomerCells(xml, req = {}) {
+  const fullRequisites = [
+    "Заказчик:",
+    req.clientType,
+    req.clientName,
+    `ИНН: ${req.inn}`,
+    `УГНС ${req.ugns}`,
+    `ОКПО: ${req.okpo}`,
+    `Адрес: ${req.legalAddress}`,
+    `Р/с: ${req.account}`,
+    `Банк: ${req.bankName}`,
+    `БИК: ${req.bik}`,
+    "",
+    `______________/ ${req.directorName}/`,
+    "М.П."
+  ].join("\n");
+  const signature = [
+    "Заказчик:",
+    req.clientType,
+    req.clientName,
+    "",
+    `________________/ ${req.directorName}/`
+  ].join("\n");
+
+  return String(xml).replace(/<w:tbl\b[\s\S]*?<\/w:tbl>/g, (tableXml) => {
+    const tableText = docxPlainText(tableXml);
+    if (!tableText.includes("Заказчик") || !tableText.includes("Исполнитель")) return tableXml;
+    const cells = tableXml.match(/<w:tc\b[\s\S]*?<\/w:tc>/g) || [];
+    if (!cells.length) return tableXml;
+    const firstCellText = docxPlainText(cells[0]);
+    if (!firstCellText.includes("Заказчик")) return tableXml;
+    cells[0] = replaceDocxCellText(cells[0], firstCellText.includes("Р/с") || firstCellText.includes("БИК") ? fullRequisites : signature);
+    let cellIndex = 0;
+    return tableXml.replace(/<w:tc\b[\s\S]*?<\/w:tc>/g, () => cells[cellIndex++]);
+  });
+}
+
+function fillDocxEquipmentTable(xml, terminals = []) {
+  if (!Array.isArray(terminals) || !terminals.length) return xml;
+  return String(xml).replace(/<w:tbl\b[\s\S]*?<\/w:tbl>/g, (tableXml) => {
+    const tableText = docxPlainText(tableXml);
+    if (!tableText.includes("Наименование оборудования") || !tableText.includes("серийный №")) {
+      return tableXml;
+    }
+
+    const rows = tableXml.match(/<w:tr\b[\s\S]*?<\/w:tr>/g) || [];
+    if (rows.length < 2) return tableXml;
+    const updatedRows = rows.map((rowXml, rowIndex) => {
+      if (rowIndex === 0) return rowXml;
+      const terminal = terminals[rowIndex - 1];
+      if (!terminal) return rowXml;
+      const cells = rowXml.match(/<w:tc\b[\s\S]*?<\/w:tc>/g) || [];
+      if (cells.length < 5) return rowXml;
+      const serial = firstFilled(terminal.serialNumber, terminal.sn, terminal.tid, "");
+      const commissioningDate = terminal.commissioningDate ? dateRu(terminal.commissioningDate) : "";
+      cells[3] = replaceDocxCellText(cells[3], serial);
+      cells[4] = replaceDocxCellText(cells[4], commissioningDate);
+      let cellIndex = 0;
+      return rowXml.replace(/<w:tc\b[\s\S]*?<\/w:tc>/g, () => cells[cellIndex++]);
+    });
+    let rowIndex = 0;
+    return tableXml.replace(/<w:tr\b[\s\S]*?<\/w:tr>/g, () => updatedRows[rowIndex++]);
+  });
+}
+
+function legalEntityContractIntro(req = {}) {
+  return `${req.clientName}, именуемое в дальнейшем «Заказчик», в лице директора ${req.directorName}, действующего на основании Устава, с одной стороны, и Общество с ограниченной ответственностью «Платежные терминалы», именуемое в дальнейшем «Исполнитель» в лице генерального директора Шишкина Виктора Валерьевича, действующего на основании Устава, с другой стороны, совместно именуемые «Стороны», заключили настоящий Договор о нижеследующем:`;
+}
+
+function individualContractIntro(req = {}) {
+  return `Индивидуальный предприниматель ${req.clientName}, именуемый в дальнейшем «Заказчик», с одной стороны, и Общество с ограниченной ответственностью «Платежные терминалы», именуемое в дальнейшем «Исполнитель» в лице генерального директора Шишкина Виктора Валерьевича, действующего на основании Устава, с другой стороны, совместно именуемые «Стороны», заключили настоящий Договор о нижеследующем:`;
+}
+
+function fillLegalEntityServiceContractXml(xml, registration, req) {
+  const parserErrors = [];
+  const doc = new DOMParser({
+    errorHandler: {
+      warning: message => parserErrors.push(message),
+      error: message => parserErrors.push(message),
+      fatalError: message => parserErrors.push(message)
+    }
+  }).parseFromString(xml, "application/xml");
+  if (parserErrors.length) return xml;
+
+  replaceDocxDomText(doc, [
+    ["№1-1/О-___", `№${req.contractNumber}`],
+    ["«____» __________ 2026 г.", req.contractDate],
+    ["\"____\" ___________ _____ г.", req.contractDate],
+    ["\" ___ \" ______________ _______ г.", req.contractDate]
+  ]);
+
+  const paragraphs = Array.from(doc.getElementsByTagName("w:p"));
+  for (const paragraph of paragraphs) {
+    const text = docxDomText(paragraph).replace(/\s+/g, " ").trim();
+    if (text.includes("Договор на техническое обслуживание")) {
+      setDocxDomText(paragraph, `Договор на техническое обслуживание №${req.contractNumber}`);
+      continue;
+    }
+    if (text.includes("г. Бишкек") && text.includes("2026 г") && text.includes("____")) {
+      setDocxDomText(paragraph, `г. Бишкек\t\t\t${req.contractDate}`);
+      continue;
+    }
+    if (
+      text.includes("№1-1/О") &&
+      text.includes("от") &&
+      text.includes("2026 г") &&
+      (text.includes("___") || text.includes("____"))
+    ) {
+      setDocxDomText(paragraph, `№${req.contractNumber} от ${req.contractDate}`);
+      continue;
+    }
+    if (
+      text.includes("к договору") &&
+      (text.includes("№1-1/О") || text.includes(`№${req.contractNumber}`)) &&
+      text.includes("от") &&
+      text.includes("2026 г")
+    ) {
+      setDocxDomText(paragraph, `№${req.contractNumber} от ${req.contractDate}`);
+      continue;
+    }
+    if (text.includes(`№${req.contractNumber} от`) && (text.includes("____") || text.includes("___"))) {
+      setDocxDomText(paragraph, `№${req.contractNumber} от ${req.contractDate}`);
+      continue;
+    }
+    if (
+      text.includes("Индивидуальный предприниматель") &&
+      (text.includes("ФИО") || text.includes(req.clientName)) &&
+      text.includes("Платежные терминалы")
+    ) {
+      setDocxDomText(
+        paragraph,
+        registration.clientType === "osoo" ? "" : serviceContractIntro(registration, req)
+      );
+    }
+    if (
+      (text.includes("Ромашка") || text.includes("директора ФИО") || text.includes(`директора ${req.clientName}`)) &&
+      text.includes("Платежные терминалы")
+    ) {
+      setDocxDomText(
+        paragraph,
+        registration.clientType === "osoo" ? serviceContractIntro(registration, req) : ""
+      );
+    }
+  }
+
+  replaceDocxDomText(doc, [["ФИО", req.clientName]]);
+  fillServiceContractTables(doc, registration, req);
+  return new XMLSerializer().serializeToString(doc);
+}
+
+function appendRegistrationSectionToDocxXml(xml, registration) {
+  const marker = "</w:body>";
+  const index = xml.lastIndexOf(marker);
+  if (index === -1) return xml;
+  const body = registrationRequisitesParagraphs(registration)
+    .map(line => typeof line === "object" ? docxParagraph(line.text, line.bold) : docxParagraph(line))
+    .join("");
+  return `${xml.slice(0, index)}${body}${xml.slice(index)}`;
+}
+
+function buildRegistrationDocumentLines(registration, type) {
+  const client = registration.client || {};
+  const bank = registration.bank || {};
+  const title = type === "act"
+    ? "Акт ввода терминалов в эксплуатацию"
+    : type === "additional"
+      ? "Дополнительное соглашение"
+      : `Договор технического обслуживания (${registration.contractType === "rent" ? "аренда" : "сервис"})`;
+  const lines = [{ text: title, bold: true }];
+  lines.push(`Дата формирования: ${new Date().toLocaleDateString("ru-RU")}`);
+  lines.push(`Тип клиента: ${registration.clientType === "osoo" ? "ОсОО" : "ИП"}`);
+  lines.push(`Клиент: ${client.fullName || client.name || client.shortName || "-"}`);
+  lines.push(`ИНН: ${client.inn || bank.inn || "-"}`);
+  lines.push(`Email: ${client.email || "-"}`);
+  lines.push(`Телефон: ${client.phone || "-"}`);
+  lines.push(`Адрес торговой точки: ${client.tradeAddress || client.actualAddress || client.legalAddress || "-"}`);
+  lines.push(`Банк: ${bank.bank || "-"}`);
+  lines.push(`БИК: ${bank.bik || "-"}`);
+  lines.push(`Расчетный счет: ${bank.account || "-"}`);
+  lines.push("");
+  lines.push({ text: "Терминалы", bold: true });
+  for (const [index, terminal] of (registration.terminals || []).entries()) {
+    lines.push(`${index + 1}. S/N: ${terminal.serialNumber || "-"}, дата ввода: ${terminal.commissioningDate || "-"}, адрес: ${terminal.address || "-"}`);
+  }
+  if (registration.clientType === "osoo") {
+    lines.push("");
+    lines.push({ text: "Учредители", bold: true });
+    for (const founder of registration.founders || []) {
+      lines.push(`${founder.fullName || "-"}; доля: ${founder.share || "-"}`);
+    }
+    lines.push(`Директор: ${registration.director?.fullName || "-"}`);
+  }
+  lines.push("");
+  lines.push("Исполнитель: ____________________");
+  lines.push("Заказчик: ____________________");
+  return lines;
+}
+
+const REGISTRATION_CONTRACT_NUMBER_PREFIX = process.env.REGISTRATION_CONTRACT_NUMBER_PREFIX || "1-1/О-";
+const REGISTRATION_CONTRACT_NUMBER_BASE = Number(process.env.REGISTRATION_CONTRACT_NUMBER_BASE || 115);
+
+function cleanContractNumber(value) {
+  return String(value ?? "").trim();
+}
+
+function contractNumberSequence(value) {
+  const text = cleanContractNumber(value);
+  if (!text) return 0;
+  const match = text.match(/(\d+)\s*$/u);
+  return match ? Number(match[1] || 0) : 0;
+}
+
+function collectRegistrationContractNumbers(db = {}) {
+  const numbers = [];
+  for (const registration of db.clientRegistrations || []) {
+    const client = registration.client || {};
+    numbers.push(
+      registration.contractNumber,
+      client.contractNumber,
+      client.contractNo,
+      client.agreementNumber
+    );
+    for (const generated of registration.generated || []) {
+      numbers.push(generated.contractNumber);
+    }
+  }
+  for (const client of db.clients || []) {
+    numbers.push(client.contractNumber, client.contractNo, client.agreementNumber);
+  }
+  return numbers.map(cleanContractNumber).filter(Boolean);
+}
+
+function nextRegistrationContractNumber(db = {}) {
+  const maxExisting = collectRegistrationContractNumbers(db)
+    .map(contractNumberSequence)
+    .reduce((max, value) => Math.max(max, Number(value || 0)), REGISTRATION_CONTRACT_NUMBER_BASE);
+  return `${REGISTRATION_CONTRACT_NUMBER_PREFIX}${maxExisting + 1}`;
+}
+
+function ensureRegistrationContractNumber(db = {}, registration = {}) {
+  registration.client ||= {};
+  const existing = [
+    registration.contractNumber,
+    registration.client.contractNumber,
+    registration.client.contractNo,
+    registration.client.agreementNumber
+  ].map(cleanContractNumber).find(Boolean);
+
+  const contractNumber = existing || nextRegistrationContractNumber(db);
+  registration.contractNumber = contractNumber;
+  registration.client.contractNumber = contractNumber;
+  return contractNumber;
+}
+
+function registrationRequisitesClean(registration) {
+  const client = registration.client || {};
+  const bank = registration.bank || {};
+  const director = registration.director || {};
+  const contractDateParts = registrationContractDateParts();
+  return {
+    clientName: firstFilled(client.fullName, client.name, client.shortName, registration.name, "-"),
+    clientType: registration.clientType === "osoo" ? "\u041e\u0441\u041e\u041e" : "\u0418\u041f",
+    contractType: registration.contractType === "rent" ? "\u0410\u0440\u0435\u043d\u0434\u0430" : "\u0421\u0435\u0440\u0432\u0438\u0441",
+    contractNumber: firstFilled(registration.contractNumber, client.contractNumber, "-"),
+    contractDate: contractDateParts.long,
+    contractDateText: contractDateParts.long,
+    contractDateShort: contractDateParts.short,
+    contractDay: contractDateParts.day,
+    contractDayPadded: contractDateParts.dayPadded,
+    contractDayQuoted: contractDateParts.dayQuoted,
+    contractMonth: contractDateParts.monthName,
+    contractMonthPadded: contractDateParts.monthPadded,
+    contractYear: contractDateParts.year,
+    inn: firstFilled(client.inn, bank.inn, "-"),
+    ugns: firstFilled(client.ugns, client.taxOffice, registration.ugns, registration.taxOffice, bank.ugns, "-"),
+    okpo: firstFilled(client.okpo, registration.okpo, bank.okpo, "-"),
+    pin: firstFilled(client.pin, "-"),
+    email: firstFilled(client.email, registration.email, "-"),
+    phone: firstFilled(client.phone, registration.phone, "-"),
+    extraPhone: firstFilled(client.extraPhone, registration.extraPhone, "-"),
+    legalAddress: firstFilled(client.legalAddress, client.address, registration.legalAddress, registration.address, client.tradeAddress, bank.address, "-"),
+    actualAddress: firstFilled(client.actualAddress, client.tradeAddress, bank.address, "-"),
+    tradeAddress: firstFilled(client.tradeAddress, client.actualAddress, client.legalAddress, "-"),
+    bankName: firstFilled(bank.bank, bank.name, bank.bankName, registration.bank, registration.bankName, "-"),
+    bik: firstFilled(bank.bik, registration.bik, "-"),
+    account: firstFilled(bank.account, bank.settlementAccount, bank.rs, registration.account, registration.settlementAccount, "-"),
+    directorName: firstFilled(director.fullName, client.directorName, registration.directorName, "-"),
+    terminals: Array.isArray(registration.terminals) ? registration.terminals : []
+  };
+}
+
+function registrationRequisitesParagraphs(registration) {
+  const req = registrationRequisitesClean(registration);
+  const lines = [
+    "\u0414\u0430\u043d\u043d\u044b\u0435 \u043a\u043b\u0438\u0435\u043d\u0442\u0430 \u0438 \u0440\u0435\u043a\u0432\u0438\u0437\u0438\u0442\u044b",
+    `\u0422\u0438\u043f \u0434\u043e\u0433\u043e\u0432\u043e\u0440\u0430: ${req.contractType}`,
+    `\u0414\u043e\u0433\u043e\u0432\u043e\u0440: ${req.contractNumber} \u043e\u0442 ${req.contractDate}`,
+    `\u0424\u0418\u041e / \u043d\u0430\u0438\u043c\u0435\u043d\u043e\u0432\u0430\u043d\u0438\u0435: ${req.clientName}`,
+    `\u0418\u041d\u041d: ${req.inn}`,
+    `\u0423\u0413\u041d\u0421: ${req.ugns}`,
+    `\u041e\u041a\u041f\u041e: ${req.okpo}`,
+    `\u041f\u0418\u041d: ${req.pin}`,
+    `Email: ${req.email}`,
+    `\u0422\u0435\u043b\u0435\u0444\u043e\u043d: ${req.phone}`,
+    `\u0414\u043e\u043f. \u0442\u0435\u043b\u0435\u0444\u043e\u043d: ${req.extraPhone}`,
+    `\u042e\u0440\u0438\u0434\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0430\u0434\u0440\u0435\u0441: ${req.legalAddress}`,
+    `\u0424\u0430\u043a\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0430\u0434\u0440\u0435\u0441 / \u0442\u043e\u0440\u0433\u043e\u0432\u0430\u044f \u0442\u043e\u0447\u043a\u0430: ${req.tradeAddress}`,
+    `\u0411\u0430\u043d\u043a: ${req.bankName}`,
+    `\u0411\u0418\u041a: ${req.bik}`,
+    `\u0420\u0430\u0441\u0447\u0435\u0442\u043d\u044b\u0439 \u0441\u0447\u0435\u0442: ${req.account}`,
+    "\u0422\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u044b:"
+  ];
+  if (req.terminals.length) {
+    req.terminals.forEach((terminal, index) => {
+      const serial = firstFilled(terminal.serialNumber, terminal.sn, terminal.tid, "-");
+      const address = firstFilled(terminal.address, req.tradeAddress, "-");
+      lines.push(`${index + 1}. S/N: ${serial}; \u0430\u0434\u0440\u0435\u0441: ${address}`);
+    });
+  } else {
+    lines.push("\u0422\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u044b \u043d\u0435 \u0443\u043a\u0430\u0437\u0430\u043d\u044b");
+  }
+  return lines;
+}
+
+function createRegistrationContractFromTemplate(templatePath, registration) {
+  if (!fs.existsSync(templatePath)) {
+    return createSimpleDocxBuffer(buildRegistrationDocumentLines(registration, "contract"));
+  }
+  const req = registrationRequisitesClean(registration);
+  const zip = new AdmZip(templatePath);
+  const isLegalEntityServiceTemplate = path.resolve(templatePath) === path.resolve(REGISTRATION_SERVICE_LEGAL_CONTRACT_TEMPLATE);
+  const replacements = new Map([
+    ["{{fio}}", req.clientName],
+    ["{{\u0424\u0418\u041e}}", req.clientName],
+    ["{\u0424\u0418\u041e}", req.clientName],
+    ["[\u0424\u0418\u041e]", req.clientName],
+    ["\u0424\u0418\u041e", req.clientName],
+    ["{{inn}}", req.inn],
+    ["{{\u0418\u041d\u041d}}", req.inn],
+    ["{{ugns}}", req.ugns],
+    ["{{\u0423\u0413\u041d\u0421}}", req.ugns],
+    ["{{okpo}}", req.okpo],
+    ["{{\u041e\u041a\u041f\u041e}}", req.okpo],
+    ["{{phone}}", req.phone],
+    ["{{email}}", req.email],
+    ["{{address}}", req.legalAddress],
+    ["{{\u0410\u0434\u0440\u0435\u0441}}", req.legalAddress],
+    ["{{bank}}", req.bankName],
+    ["{{bik}}", req.bik],
+    ["{{account}}", req.account],
+    ["{{rs}}", req.account],
+    ["{{\u0420/\u0441}}", req.account],
+    ["{{contract_number}}", req.contractNumber],
+    ["{{contract_date}}", req.contractDate],
+    ["{{contract_date_text}}", req.contractDateText],
+    ["{{contract_date_short}}", req.contractDateShort],
+    ["{{contract_day}}", req.contractDay],
+    ["{{contract_day_padded}}", req.contractDayPadded],
+    ["{{contract_day_quoted}}", req.contractDayQuoted],
+    ["{{contract_month}}", req.contractMonth],
+    ["{{contract_month_padded}}", req.contractMonthPadded],
+    ["{{contract_year}}", req.contractYear]
+  ]);
+
+  const targetFiles = zip.getEntries()
+    .map(entry => entry.entryName)
+    .filter(name => /^word\/(document|header\d+|footer\d+)\.xml$/.test(name));
+
+  for (const entryName of targetFiles) {
+    const entry = zip.getEntry(entryName);
+    if (!entry) continue;
+    let xml = entry.getData().toString("utf8");
+    for (const [needle, value] of replacements.entries()) {
+      xml = xml.replace(new RegExp(escapeRegex(needle), "g"), escapeXmlText(value));
+    }
+    if (isLegalEntityServiceTemplate) {
+      xml = fillLegalEntityServiceContractXml(xml, registration, req);
+      zip.updateFile(entryName, Buffer.from(xml, "utf8"));
+      continue;
+    }
+    if (entryName === "word/document.xml") {
+      xml = fillDocxContractDateLine(xml, req);
+      const customerStart = xml.indexOf(escapeXmlText("\u0417\u0430\u043a\u0430\u0437\u0447\u0438\u043a:"));
+      const fillStart = customerStart >= 0 ? customerStart : 0;
+      for (const [label, value] of [
+        ["\u0418\u041d\u041d:", req.inn],
+        ["\u0423\u0413\u041d\u0421:", req.ugns],
+        ["\u0423\u0413\u041d\u0421 ", req.ugns],
+        ["\u041e\u041a\u041f\u041e:", req.okpo],
+        ["\u0410\u0434\u0440\u0435\u0441:", req.legalAddress],
+        ["\u0420/\u0441:", req.account],
+        ["\u0411\u0430\u043d\u043a:", req.bankName],
+        ["\u0411\u0418\u041a:", req.bik]
+      ]) {
+        xml = fillDocxLabelValue(xml, fillStart, label, value);
+      }
+      xml = appendRegistrationSectionToDocxXml(xml, registrationRequisitesParagraphs(registration));
+    }
+    zip.updateFile(entryName, Buffer.from(xml, "utf8"));
+  }
+  return zip.toBuffer();
+}
+
+function generateRegistrationDocument(db, session, registrationId, body = {}) {
+  if (session.role !== "admin") throw registrationError(403, "\u041d\u0435\u0442 \u0434\u043e\u0441\u0442\u0443\u043f\u0430");
+  const registration = findRegistration(db, registrationId);
+  if (!registration) throw registrationError(404, "\u0420\u0435\u0433\u0438\u0441\u0442\u0440\u0430\u0446\u0438\u044f \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u0430");
+  if (body.markReady) {
+    validateRegistrationReady(registration);
+    registration.status = "ready";
+  }
+  const type = ["contract", "act", "additional"].includes(String(body.type || "")) ? String(body.type) : "contract";
+  const contractNumber = type === "contract"
+    ? ensureRegistrationContractNumber(db, registration)
+    : cleanContractNumber(registration.contractNumber || registration.client?.contractNumber);
+  fs.mkdirSync(REGISTRATION_GENERATED_DIR, { recursive: true });
+  const contractTemplatePath = type === "contract" && registration.contractType === "service"
+    ? REGISTRATION_SERVICE_LEGAL_CONTRACT_TEMPLATE
+    : type === "contract" && registration.contractType === "rent"
+      ? REGISTRATION_RENT_CONTRACT_TEMPLATE
+      : "";
+  const useContractTemplate = Boolean(contractTemplatePath && fs.existsSync(contractTemplatePath));
+  const buffer = useContractTemplate
+    ? createRegistrationContractFromTemplate(contractTemplatePath, registration)
+    : createSimpleDocxBuffer(buildRegistrationDocumentLines(registration, type));
+  const storedName = `${registration.id}-${useContractTemplate ? `${registration.contractType}-contract` : type}-${Date.now()}.docx`;
+  fs.writeFileSync(path.join(REGISTRATION_GENERATED_DIR, storedName), buffer);
+  const now = new Date().toISOString();
+  const generated = {
+    id: `registration-generated-${crypto.randomUUID()}`,
+    type,
+    title: type === "contract" ? "\u0414\u043e\u0433\u043e\u0432\u043e\u0440" : type === "act" ? "\u0410\u043a\u0442" : "\u0414\u043e\u043f\u043e\u043b\u043d\u0438\u0442\u0435\u043b\u044c\u043d\u043e\u0435 \u0441\u043e\u0433\u043b\u0430\u0448\u0435\u043d\u0438\u0435",
+    fileName: storedName,
+    storedName,
+    contractNumber,
+    size: buffer.length,
+    generatedAt: now,
+    generatedBy: session.email
+  };
+  registration.generated ||= [];
+  registration.generated.unshift(generated);
+  registration.updatedAt = now;
+  registration.updatedBy = session.email;
+  return generated;
 }
 
 function publicKnowledgeLesson(lesson = {}) {
@@ -3699,13 +5672,13 @@ function findKnowledgeLesson(db, lessonId) {
 
 function createKnowledgeFolder(db, session, body = {}) {
   if (session.role !== "admin") {
-    const error = new Error("Р СњР ВµРЎвЂљ Р Т‘Р С•РЎРѓРЎвЂљРЎС“Р С—Р В°");
+    const error = new Error("Нет доступа");
     error.statusCode = 403;
     throw error;
   }
   const title = clampText(body.title, 120);
   if (!title) {
-    const error = new Error("Р Р€Р С”Р В°Р В¶Р С‘РЎвЂљР Вµ Р Р…Р В°Р В·Р Р†Р В°Р Р…Р С‘Р Вµ Р С—Р В°Р С—Р С”Р С‘");
+    const error = new Error("Укажите название папки");
     error.statusCode = 400;
     throw error;
   }
@@ -3763,12 +5736,12 @@ function saveKnowledgeVideo(file) {
     maxBytes: KNOWLEDGE_VIDEO_MAX_BYTES
   });
   if (!String(file.mimeType || "").startsWith("video/")) {
-    const error = new Error("Р вЂ”Р В°Р С–РЎР‚РЎС“Р В·Р С‘РЎвЂљР Вµ Р Р†Р С‘Р Т‘Р ВµР С•РЎвЂћР В°Р в„–Р В»");
+    const error = new Error("Загрузите видеофайл");
     error.statusCode = 400;
     throw error;
   }
   if (file.buffer.length > KNOWLEDGE_VIDEO_MAX_BYTES) {
-    const error = new Error(`Р вЂ™Р С‘Р Т‘Р ВµР С• РЎРѓР В»Р С‘РЎв‚¬Р С”Р С•Р С Р В±Р С•Р В»РЎРЉРЎв‚¬Р С•Р Вµ. Р вЂєР С‘Р СР С‘РЎвЂљ: ${Math.round(KNOWLEDGE_VIDEO_MAX_BYTES / 1024 / 1024)} Р СљР вЂ`);
+    const error = new Error(`Видео слишком большое. Лимит: ${Math.round(KNOWLEDGE_VIDEO_MAX_BYTES / 1024 / 1024)} МБ`);
     error.statusCode = 400;
     throw error;
   }
@@ -3819,19 +5792,19 @@ function saveKnowledgeImage(file) {
 
 function createKnowledgeLesson(db, session, folderId, body = {}) {
   if (session.role !== "admin") {
-    const error = new Error("Р СњР ВµРЎвЂљ Р Т‘Р С•РЎРѓРЎвЂљРЎС“Р С—Р В°");
+    const error = new Error("Нет доступа");
     error.statusCode = 403;
     throw error;
   }
   const folder = findKnowledgeFolder(db, folderId);
   if (!folder) {
-    const error = new Error("Р СџР В°Р С—Р С”Р В° Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…Р В°");
+    const error = new Error("Папка не найдена");
     error.statusCode = 404;
     throw error;
   }
   const title = clampText(body.title, 160);
   if (!title) {
-    const error = new Error("Р Р€Р С”Р В°Р В¶Р С‘РЎвЂљР Вµ Р Р…Р В°Р В·Р Р†Р В°Р Р…Р С‘Р Вµ РЎС“РЎР‚Р С•Р С”Р В°");
+    const error = new Error("Укажите название урока");
     error.statusCode = 400;
     throw error;
   }
@@ -4315,11 +6288,11 @@ async function trySendSupportTask(task) {
 }
 
 function sendKnowledgeVideo(req, res, lesson) {
-  if (!lesson?.storedName) return sendJson(res, 404, { message: "Р вЂ™Р С‘Р Т‘Р ВµР С• Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…Р С•" });
+  if (!lesson?.storedName) return sendJson(res, 404, { message: "Видео не найдено" });
   const baseDir = path.resolve(KNOWLEDGE_VIDEOS_DIR);
   const filePath = path.resolve(baseDir, lesson.storedName);
   if (!isPathInside(baseDir, filePath) || !fs.existsSync(filePath)) {
-    return sendJson(res, 404, { message: "Р вЂ™Р С‘Р Т‘Р ВµР С• Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…Р С•" });
+    return sendJson(res, 404, { message: "Видео не найдено" });
   }
 
   const stat = fs.statSync(filePath);
@@ -4368,8 +6341,17 @@ function sendKnowledgeImage(req, res, lesson, imageId) {
 }
 
 async function handleApi(req, res, url) {
-  if (req.method === "GET" && (await handleTerminalReportApi(req, res, url))) {
-    return;
+  const cors = corsHeaders(req);
+  for (const [key, value] of Object.entries(cors)) {
+    res.setHeader(key, value);
+  }
+  if (req.method === "OPTIONS") {
+    res.writeHead(cors["Access-Control-Allow-Origin"] ? 204 : 403, {
+      ...securityHeaders(),
+      ...cors,
+      "Cache-Control": "no-store"
+    });
+    return res.end();
   }
 
   const rate = checkRateLimit(`api:${clientIp(req)}`, { max: MAX_API_REQUESTS_PER_MINUTE, windowMs: 60_000 });
@@ -4380,6 +6362,10 @@ async function handleApi(req, res, url) {
   const originError = assertSameOrigin(req, url);
   if (originError && url.pathname !== "/api/payments/bepay/webhook") {
     return sendJson(res, 403, { message: originError });
+  }
+
+  if (req.method === "GET" && (await handleTerminalReportApi(req, res, url))) {
+    return;
   }
 
   if (req.method === "POST" && url.pathname === "/api/payments/bepay/webhook") {
@@ -4410,6 +6396,95 @@ async function handleApi(req, res, url) {
 
   const db = readDb();
 
+  if (req.method === "GET" && url.pathname === "/api/registrations") {
+    if (session.role !== "admin") return sendJson(res, 403, { message: "Нет доступа" });
+    return sendJson(res, 200, { registrations: listRegistrations(db) });
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/registrations") {
+    try {
+      const registration = upsertRegistration(db, session, null, await collectBody(req));
+      writeDb(db);
+      return sendJson(res, 201, { registration: publicRegistration(registration) });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  const registrationDocumentMatch = url.pathname.match(/^\/api\/registrations\/([^/]+)\/documents\/?$/);
+  if (req.method === "POST" && registrationDocumentMatch) {
+    try {
+      const registrationId = decodeURIComponent(registrationDocumentMatch[1]);
+      const document = await storeRegistrationDocument(db, session, registrationId, await collectRegistrationBody(req));
+      writeDb(db);
+      return sendJson(res, 201, {
+        document,
+        registration: publicRegistration(findRegistration(db, registrationId))
+      });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  const registrationGenerateMatch = url.pathname.match(/^\/api\/registrations\/([^/]+)\/generate\/?$/);
+  if (req.method === "POST" && registrationGenerateMatch) {
+    try {
+      const registrationId = decodeURIComponent(registrationGenerateMatch[1]);
+      const generated = generateRegistrationDocument(db, session, registrationId, await collectBody(req));
+      writeDb(db);
+      return sendJson(res, 201, {
+        generated,
+        registration: publicRegistration(findRegistration(db, registrationId))
+      });
+    } catch (error) {
+      return sendJson(res, error.statusCode || 400, { message: error.message });
+    }
+  }
+
+  const registrationDownloadMatch = url.pathname.match(/^\/api\/registrations\/([^/]+)\/generated\/([^/]+)\/download\/?$/);
+  if (req.method === "GET" && registrationDownloadMatch) {
+    if (session.role !== "admin") return sendJson(res, 403, { message: "Нет доступа" });
+    const registration = findRegistration(db, decodeURIComponent(registrationDownloadMatch[1]));
+    const generated = (registration?.generated || []).find(item => item.id === decodeURIComponent(registrationDownloadMatch[2]));
+    if (!generated) return sendJson(res, 404, { message: "Документ не найден" });
+    const filePath = path.resolve(REGISTRATION_GENERATED_DIR, generated.storedName || "");
+    if (!isPathInside(REGISTRATION_GENERATED_DIR, filePath) || !fs.existsSync(filePath)) {
+      return sendJson(res, 404, { message: "Файл не найден" });
+    }
+    return sendBuffer(res, 200, fs.readFileSync(filePath), {
+      "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "Content-Disposition": `attachment; filename="${generated.fileName || "registration.docx"}"`
+    });
+  }
+
+  const registrationItemMatch = url.pathname.match(/^\/api\/registrations\/([^/]+)\/?$/);
+  if (registrationItemMatch) {
+    const registrationId = decodeURIComponent(registrationItemMatch[1]);
+    if (req.method === "GET") {
+      if (session.role !== "admin") return sendJson(res, 403, { message: "Нет доступа" });
+      const registration = findRegistration(db, registrationId);
+      if (!registration) return sendJson(res, 404, { message: "Регистрация не найдена" });
+      return sendJson(res, 200, { registration: publicRegistration(registration) });
+    }
+    if (req.method === "PATCH") {
+      try {
+        const registration = upsertRegistration(db, session, registrationId, await collectBody(req));
+        writeDb(db);
+        return sendJson(res, 200, { registration: publicRegistration(registration) });
+      } catch (error) {
+        return sendJson(res, error.statusCode || 400, { message: error.message });
+      }
+    }
+    if (req.method === "DELETE") {
+      if (session.role !== "admin") return sendJson(res, 403, { message: "Нет доступа" });
+      const index = (db.clientRegistrations || []).findIndex(item => item.id === registrationId);
+      if (index === -1) return sendJson(res, 404, { message: "Регистрация не найдена" });
+      db.clientRegistrations.splice(index, 1);
+      writeDb(db);
+      return sendJson(res, 200, { ok: true, registrations: listRegistrations(db) });
+    }
+  }
+
   if (req.method === "GET" && url.pathname === "/api/dashboard") {
     return sendJson(res, 200, await buildDashboard(db, session, {
       force: url.searchParams.get("refresh") === "1",
@@ -4420,6 +6495,31 @@ async function handleApi(req, res, url) {
         status: url.searchParams.get("status") || "all"
       }
     }));
+  }
+
+  if (req.method === "GET" && url.pathname === "/api/clients") {
+    const period = url.searchParams.get("period") || getPeriod();
+    const loaded = await loadClients(db, session, {
+      force: url.searchParams.get("refresh") === "1",
+      fast: true
+    });
+    const clients = loaded.clients.map(client => clientSummary(client, period));
+    const requiredAmount = clients.reduce((sum, client) => sum + Number(client.requiredAmount || 0), 0);
+    const paidAmount = clients.reduce((sum, client) => sum + Number(client.paidAmount || 0), 0);
+
+    return sendJson(res, 200, {
+      user: publicSession(session),
+      sync: loaded.sync,
+      clients,
+      stats: {
+        clientCount: clients.length,
+        terminalCount: clients.reduce((sum, client) => sum + Number(client.terminalCount || 0), 0),
+        requiredAmount,
+        paidAmount,
+        unpaidAmount: requiredAmount - paidAmount,
+        unpaidClients: clients.filter(client => !client.isPaid).length
+      }
+    });
   }
 
   if (req.method === "GET" && url.pathname === "/api/tasks") {
@@ -4433,19 +6533,28 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "GET" && url.pathname === "/api/notifications") {
+    const notifications = listNotifications(db, session);
     return sendJson(res, 200, {
-      notifications: listNotifications(db, session).filter(item => !item.readAt)
+      notifications,
+      totalCount: notifications.length,
+      unreadCount: notifications.filter(item => !item.readAt).length,
+      viewedCount: notifications.filter(item => item.readAt).length
     });
   }
 
   if (req.method === "POST" && url.pathname === "/api/notifications/read") {
+    const body = await collectBody(req);
     if (session.role === "admin") {
+      const id = String(body.id || "").trim();
+      const nowIso = new Date().toISOString();
       for (const notification of db.notifications || []) {
-        if (!notification.readAt) notification.readAt = new Date().toISOString();
+        if ((id && notification.id === id) || (!id && !notification.readAt)) {
+          notification.readAt = notification.readAt || nowIso;
+        }
       }
       writeDb(db);
     }
-    return sendJson(res, 200, { ok: true });
+    return sendJson(res, 200, { ok: true, notifications: listNotifications(db, session) });
   }
 
   if (req.method === "GET" && url.pathname === "/api/knowledge") {
@@ -4482,22 +6591,22 @@ async function handleApi(req, res, url) {
   if (req.method === "GET" && url.pathname.match(/^\/api\/knowledge\/lessons\/[^/]+\/video\/?$/)) {
     const lessonId = decodeURIComponent(url.pathname.replace("/api/knowledge/lessons/", "").replace("/video", "").replace(/\/$/, ""));
     const found = findKnowledgeLesson(db, lessonId);
-    if (!found) return sendJson(res, 404, { message: "Р Р€РЎР‚Р С•Р С” Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…" });
+    if (!found) return sendJson(res, 404, { message: "Урок не найден" });
     return sendKnowledgeVideo(req, res, found.lesson);
   }
 
   if (req.method === "GET" && url.pathname.match(/^\/api\/knowledge\/lessons\/[^/]+\/images\/[^/]+\/?$/)) {
     const [, lessonIdPart = "", imageIdPart = ""] = url.pathname.match(/^\/api\/knowledge\/lessons\/([^/]+)\/images\/([^/]+)\/?$/) || [];
     const found = findKnowledgeLesson(db, decodeURIComponent(lessonIdPart));
-    if (!found) return sendJson(res, 404, { message: "Р Р€РЎР‚Р С•Р С” Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…" });
+    if (!found) return sendJson(res, 404, { message: "Урок не найден" });
     return sendKnowledgeImage(req, res, found.lesson, decodeURIComponent(imageIdPart));
   }
 
   if (req.method === "DELETE" && url.pathname.match(/^\/api\/knowledge\/lessons\/[^/]+\/?$/)) {
-    if (session.role !== "admin") return sendJson(res, 403, { message: "Р СњР ВµРЎвЂљ Р Т‘Р С•РЎРѓРЎвЂљРЎС“Р С—Р В°" });
+    if (session.role !== "admin") return sendJson(res, 403, { message: "Нет доступа" });
     const lessonId = decodeURIComponent(url.pathname.replace("/api/knowledge/lessons/", "").replace(/\/$/, ""));
     const found = findKnowledgeLesson(db, lessonId);
-    if (!found) return sendJson(res, 404, { message: "Р Р€РЎР‚Р С•Р С” Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…" });
+    if (!found) return sendJson(res, 404, { message: "Урок не найден" });
     deleteKnowledgeFile(found.lesson);
     found.folder.lessons = (found.folder.lessons || []).filter(lesson => lesson.id !== lessonId);
     found.folder.updatedAt = new Date().toISOString();
@@ -4506,10 +6615,10 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "DELETE" && url.pathname.match(/^\/api\/knowledge\/folders\/[^/]+\/?$/)) {
-    if (session.role !== "admin") return sendJson(res, 403, { message: "Р СњР ВµРЎвЂљ Р Т‘Р С•РЎРѓРЎвЂљРЎС“Р С—Р В°" });
+    if (session.role !== "admin") return sendJson(res, 403, { message: "Нет доступа" });
     const folderId = decodeURIComponent(url.pathname.replace("/api/knowledge/folders/", "").replace(/\/$/, ""));
     const folder = findKnowledgeFolder(db, folderId);
-    if (!folder) return sendJson(res, 404, { message: "Р СџР В°Р С—Р С”Р В° Р Р…Р Вµ Р Р…Р В°Р в„–Р Т‘Р ВµР Р…Р В°" });
+    if (!folder) return sendJson(res, 404, { message: "Папка не найдена" });
     for (const lesson of folder.lessons || []) deleteKnowledgeFile(lesson);
     db.knowledgeBase.folders = (db.knowledgeBase.folders || []).filter(item => item.id !== folderId);
     writeDb(db);
@@ -4538,6 +6647,7 @@ async function handleApi(req, res, url) {
       const body = await collectTaskBody(req);
       const task = createSupportTask(db, session, body);
       await trySendSupportTask(task);
+      addSupportTaskNotification(db, task, "Новая заявка");
       writeDb(db);
       return sendJson(res, 201, {
         task: publicTask(task),
@@ -4599,6 +6709,7 @@ async function handleApi(req, res, url) {
       return sendJson(res, 403, { message: "РќРµС‚ РґРѕСЃС‚СѓРїР° Рє СЌС‚РѕР№ Р·Р°РґР°С‡Рµ" });
     }
     await trySendSupportTask(task);
+    addSupportTaskNotification(db, task, "Заявка отправлена повторно");
     writeDb(db);
     return sendJson(res, 200, {
       task: publicTask(task),
@@ -4617,6 +6728,7 @@ async function handleApi(req, res, url) {
       status: url.searchParams.get("status") || "all"
     });
     return sendJson(res, 200, {
+      ...result.analytics,
       analytics: result.analytics,
       cached: result.cached,
       refreshing: Boolean(dashboardAnalyticsRefreshPromise)
@@ -4725,6 +6837,7 @@ async function handleApi(req, res, url) {
       note: body.note || ""
     };
     client.payments.push(payment);
+    addPaymentNotification(db, client, payment);
     writeDb(db, { immediate: true });
 
     return sendJson(res, 201, { payment, client: clientSummary(client, period) });
@@ -4858,10 +6971,12 @@ async function handleApi(req, res, url) {
   if (req.method === "GET" && url.pathname.startsWith("/api/clients/") && url.pathname.endsWith("/terminals")) {
     const clientId = decodeURIComponent(url.pathname.replace("/api/clients/", "").replace("/terminals", "").replace(/\/$/, ""));
     try {
-      const client = await loadClientTerminalsFromVendotek(db, session, clientId, {
-        force: url.searchParams.get("refresh") === "1"
-      });
-      writeDb(db);
+      const refreshValue = String(url.searchParams.get("refresh") || "").toLowerCase();
+      const refresh = refreshValue === "1" || refreshValue === "true";
+      let client = refresh
+        ? await loadClientTerminalsFromVendotek(db, session, clientId, { force: true })
+        : loadFastClientDetail(db, session, clientId);
+      if (refresh) writeDb(db);
       return sendJson(res, 200, { client, terminals: client.terminals });
     } catch (error) {
       return sendJson(res, error.statusCode || 400, { message: error.message });
@@ -5009,6 +7124,22 @@ function serveStatic(req, res, url) {
     return res.end();
   }
 
+  if (req.method === "GET" && url.pathname === "/registration.html") {
+    const registrationPath = path.join(PUBLIC_DIR, "registration.html");
+    fs.readFile(registrationPath, (error, content) => {
+      if (error) {
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+        return res.end("Файл не найден");
+      }
+      res.writeHead(200, {
+        "Content-Type": mimeTypes[".html"] || "text/html; charset=utf-8",
+        "Cache-Control": "no-store"
+      });
+      return res.end(content);
+    });
+    return;
+  }
+
   const requestedPath = url.pathname === "/" ? "/index.html" : url.pathname;
   const filePath = path.normalize(path.join(PUBLIC_DIR, requestedPath));
   const indexPath = path.join(PUBLIC_DIR, "index.html");
@@ -5066,5 +7197,8 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log(`Terminal billing service: http://localhost:${PORT}`);
   startQrStatusPolling();
-  startTerminalAutomationPolling();
+  if (process.env.DISABLE_TERMINAL_AUTOMATION !== "true") {
+    startTerminalAutomationPolling();
+  }
 });
+

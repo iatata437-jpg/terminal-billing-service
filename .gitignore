@@ -11,3 +11,38 @@ vmp.*.js
 vendor.*.js
 screenshot.png
 release.tar.gz
+build-artifacts/google-play-upload-key-credentials.txt
+
+# Local deployments and release artifacts
+.deploy/
+build-artifacts/
+tmp-vendotek/
+*.tar.gz
+*.zip
+*.apk
+*.aab
+
+# Local databases and customer-generated documents
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+app.sqlite3*
+data/registration-documents/
+data/registration-generated/
+public/.last_build_id
+public/assets/
+public/canvaskit/
+public/icons/
+public/favicon.png
+public/flutter.js
+public/flutter_bootstrap.js
+public/flutter_service_worker.js
+public/index.html
+public/main.dart.js
+public/manifest.json
+public/version.json
+
+# Android signing material (also covered by flutter_app/android/.gitignore)
+**/key.properties
+**/*.keystore
+**/*.jks

@@ -1,0 +1,754 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Регистрация клиентов</title>
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --panel: #ffffff;
+      --ink: #0f1b2d;
+      --muted: #60708a;
+      --line: #d8e2ee;
+      --green: #137e73;
+      --green-2: #e8f6f2;
+      --yellow: #ffcc18;
+      --red: #cc2f3a;
+      --shadow: 0 18px 45px rgba(15, 27, 45, .08);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: Inter, "Segoe UI", Arial, sans-serif;
+      font-size: 16px;
+    }
+    button, input, select, textarea { font: inherit; }
+    button { cursor: pointer; border: 0; }
+    .layout { display: grid; grid-template-columns: 320px 1fr; min-height: 100vh; }
+    .sidebar {
+      background: #071526;
+      color: #fff;
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+    .brand { font-size: 28px; font-weight: 900; letter-spacing: -.03em; }
+    .brand span { color: var(--yellow); }
+    .side-actions { display: grid; gap: 12px; }
+    .primary {
+      background: var(--green);
+      color: #fff;
+      border-radius: 10px;
+      padding: 14px 18px;
+      font-weight: 800;
+    }
+    .ghost {
+      background: #edf3f8;
+      color: var(--ink);
+      border-radius: 10px;
+      padding: 13px 16px;
+      font-weight: 800;
+    }
+    .home-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 48px;
+      text-decoration: none;
+    }
+    .danger { background: #fde8ea; color: var(--red); }
+    .list { display: grid; gap: 10px; overflow: auto; }
+    .list-item {
+      background: rgba(255,255,255,.08);
+      border: 1px solid rgba(255,255,255,.12);
+      border-radius: 12px;
+      color: #dce6f2;
+      padding: 14px;
+      text-align: left;
+    }
+    .list-item.active { background: #fff; color: var(--ink); }
+    .list-title { font-weight: 900; margin-bottom: 4px; }
+    .list-meta { color: inherit; opacity: .72; font-size: 13px; }
+    .main { padding: 32px; min-width: 0; }
+    .top {
+      display: flex;
+      gap: 16px;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 24px;
+    }
+    h1 { margin: 0; font-size: clamp(30px, 4vw, 48px); letter-spacing: -.04em; }
+    .sub { color: var(--muted); margin-top: 8px; font-size: 18px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 10px 14px;
+      color: var(--muted);
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      background: #f8fafc;
+      border-bottom: 1px solid var(--line);
+    }
+    .step {
+      padding: 16px 10px;
+      color: var(--muted);
+      background: transparent;
+      border-right: 1px solid var(--line);
+      font-weight: 800;
+    }
+    .step.active { color: var(--ink); background: #fff8db; }
+    .content { padding: 26px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+    .field { display: grid; gap: 8px; }
+    label { color: var(--muted); font-weight: 800; }
+    input, select, textarea {
+      width: 100%;
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 13px 14px;
+      background: #fff;
+      color: var(--ink);
+      outline: none;
+    }
+    textarea { min-height: 130px; resize: vertical; }
+    input:focus, select:focus, textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(19,126,115,.12); }
+    .switches { display: flex; gap: 12px; flex-wrap: wrap; }
+    .chip {
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 12px 16px;
+      background: #fff;
+      color: var(--ink);
+      font-weight: 900;
+    }
+    .chip.active { background: var(--green); color: #fff; border-color: var(--green); }
+    .footer {
+      display: flex;
+      gap: 12px;
+      justify-content: space-between;
+      align-items: center;
+      border-top: 1px solid var(--line);
+      padding: 18px 26px;
+      background: #f8fafc;
+    }
+    .status { color: var(--muted); font-weight: 800; }
+    .cards { display: grid; gap: 14px; }
+    .doc-card, .terminal-card, .review-card {
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px;
+      background: #fbfdff;
+    }
+    .doc-head, .terminal-head {
+      display: flex;
+      gap: 12px;
+      justify-content: space-between;
+      align-items: flex-start;
+      margin-bottom: 10px;
+    }
+    .doc-title, .terminal-title { font-weight: 900; }
+    .muted { color: var(--muted); }
+    .small { font-size: 13px; }
+    .extracted {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .kv { background: var(--green-2); border-radius: 10px; padding: 9px 10px; }
+    .downloads { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+    .downloads a {
+      color: var(--green);
+      background: var(--green-2);
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-weight: 900;
+      text-decoration: none;
+    }
+    .hidden { display: none !important; }
+    .error { color: var(--red); font-weight: 900; }
+    @media (max-width: 1050px) {
+      .layout { grid-template-columns: 1fr; }
+      .sidebar { position: static; }
+      .steps { grid-template-columns: repeat(2, 1fr); }
+      .grid, .grid-3 { grid-template-columns: 1fr; }
+      .top, .footer { flex-direction: column; align-items: stretch; }
+    }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand"><span>V</span>endotek CRM</div>
+      <div class="side-actions">
+        <button class="primary" id="newRegistrationBtn">Новая регистрация</button>
+        <button class="ghost" id="refreshBtn">Обновить список</button>
+        <a class="ghost home-link" href="/">← Назад на главную</a>
+      </div>
+      <div class="list" id="registrationList"></div>
+    </aside>
+
+    <main class="main">
+      <div class="top">
+        <div>
+          <h1>Регистрация клиентов</h1>
+          <div class="sub">Документы, распознавание данных и автоматическое формирование договоров</div>
+        </div>
+        <div class="pill" id="userBadge">Проверяем вход...</div>
+      </div>
+
+      <section class="panel">
+        <nav class="steps" id="steps"></nav>
+        <div class="content">
+          <div id="authWarning" class="error hidden">Для модуля нужен вход администратора.</div>
+
+          <section data-step-panel="0">
+            <div class="grid">
+              <div class="review-card">
+                <label>Тип клиента</label>
+                <div class="switches" data-toggle="clientType">
+                  <button class="chip" data-value="ip">ИП</button>
+                  <button class="chip" data-value="osoo">ОсОО</button>
+                </div>
+              </div>
+              <div class="review-card">
+                <label>Тип договора</label>
+                <div class="switches" data-toggle="contractType">
+                  <button class="chip" data-value="rent">Аренда</button>
+                  <button class="chip" data-value="service">Сервис</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section data-step-panel="1" class="hidden">
+            <div class="grid" id="clientFields"></div>
+          </section>
+
+          <section data-step-panel="2" class="hidden">
+            <div class="grid-3">
+              <div class="field">
+                <label>Тип документа</label>
+                <select id="docType">
+                  <option value="passport_front">Паспорт лицевая сторона</option>
+                  <option value="passport_back">Паспорт обратная сторона</option>
+                  <option value="ip_certificate">Свидетельство ИП</option>
+                  <option value="patent">Патент</option>
+                  <option value="sti_024">СТИ-024</option>
+                  <option value="bank_details">Банковские реквизиты</option>
+                  <option value="charter">Устав</option>
+                  <option value="registration_decision">Решение о регистрации</option>
+                  <option value="director_appointment">Назначение директора</option>
+                  <option value="director_passport">Паспорт директора</option>
+                  <option value="founder_passport">Паспорт учредителя</option>
+                  <option value="other">Другое</option>
+                </select>
+              </div>
+              <div class="field">
+                <label>Файл</label>
+                <input type="file" id="docFile" accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.txt">
+              </div>
+              <div class="field">
+                <label>&nbsp;</label>
+                <button class="primary" id="uploadDocBtn">Загрузить и распознать</button>
+              </div>
+            </div>
+            <div class="cards" id="documentsList" style="margin-top:18px"></div>
+          </section>
+
+          <section data-step-panel="3" class="hidden">
+            <h2>Банк, директор и учредители</h2>
+            <div class="grid" id="bankFields"></div>
+            <h3>Директор</h3>
+            <div class="grid" id="directorFields"></div>
+            <h3>Учредители</h3>
+            <div class="cards" id="foundersList"></div>
+            <button class="ghost" id="addFounderBtn" style="margin-top:12px">Добавить учредителя</button>
+          </section>
+
+          <section data-step-panel="4" class="hidden">
+            <div class="cards" id="terminalsList"></div>
+            <button class="ghost" id="addTerminalBtn" style="margin-top:12px">Добавить терминал</button>
+          </section>
+
+          <section data-step-panel="5" class="hidden">
+            <div class="review-card" id="reviewBox"></div>
+            <div class="downloads" id="downloadsList"></div>
+            <div class="switches" style="margin-top:18px">
+              <button class="primary" data-generate="contract">Сформировать договор</button>
+              <button class="ghost" data-generate="act">Сформировать акт</button>
+              <button class="ghost" data-generate="additional">Доп. соглашение</button>
+            </div>
+          </section>
+        </div>
+        <div class="footer">
+          <div class="status" id="statusText">Готово</div>
+          <div class="switches">
+            <button class="ghost" id="prevBtn">Назад</button>
+            <button class="primary" id="saveBtn">Сохранить</button>
+            <button class="primary" id="nextBtn">Далее</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const steps = ["Тип", "Данные", "Документы", "Реквизиты", "Терминалы", "Проверка"];
+    const state = {
+      user: null,
+      registrations: [],
+      current: null,
+      step: 0,
+      saving: false
+    };
+
+    const $ = selector => document.querySelector(selector);
+    const $$ = selector => Array.from(document.querySelectorAll(selector));
+
+    function defaultRegistration() {
+      return {
+        clientType: "ip",
+        contractType: "service",
+        status: "draft",
+        step: 0,
+        client: {},
+        bank: {},
+        director: {},
+        founders: [],
+        terminals: [],
+        documents: [],
+        generated: [],
+        notes: ""
+      };
+    }
+
+    async function api(path, options = {}) {
+      const response = await fetch(path, {
+        credentials: "include",
+        headers: options.body instanceof FormData ? {} : { "Content-Type": "application/json" },
+        ...options
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        let message = text || response.statusText;
+        try {
+          message = JSON.parse(text).message || message;
+        } catch {}
+        throw new Error(message);
+      }
+      return response.json();
+    }
+
+    function setStatus(message, isError = false) {
+      const node = $("#statusText");
+      node.textContent = message;
+      node.className = isError ? "status error" : "status";
+    }
+
+    function text(value) {
+      return String(value || "").trim();
+    }
+
+    function formField(path, label, placeholder = "", area = false) {
+      const value = path.split(".").reduce((acc, key) => acc?.[key], state.current) || "";
+      return `<div class="field"><label>${label}</label>${area
+        ? `<textarea data-bind="${path}" placeholder="${placeholder}">${value}</textarea>`
+        : `<input data-bind="${path}" value="${String(value).replaceAll('"', "&quot;")}" placeholder="${placeholder}">`
+      }</div>`;
+    }
+
+    function renderSteps() {
+      $("#steps").innerHTML = steps.map((label, index) =>
+        `<button class="step ${index === state.step ? "active" : ""}" data-step="${index}">${index + 1}. ${label}</button>`
+      ).join("");
+      renderNavigation();
+    }
+
+    function renderNavigation() {
+      $$(".step").forEach(button => {
+        button.classList.toggle("active", Number(button.dataset.step) === state.step);
+      });
+      $$("[data-step-panel]").forEach(panel => panel.classList.toggle("hidden", Number(panel.dataset.stepPanel) !== state.step));
+      $("#prevBtn").disabled = state.step === 0;
+      $("#nextBtn").textContent = state.step === steps.length - 1 ? "Готово" : "Далее";
+    }
+
+    function renderList() {
+      $("#registrationList").innerHTML = state.registrations.map(reg => {
+        const title = reg.client?.fullName || reg.client?.name || reg.client?.shortName || "Новая регистрация";
+        const meta = `${reg.clientType === "osoo" ? "ОсОО" : "ИП"} · ${reg.contractType === "rent" ? "Аренда" : "Сервис"} · ${reg.status === "ready" ? "Готово" : "Черновик"}`;
+        return `<button class="list-item ${state.current?.id === reg.id ? "active" : ""}" data-open="${reg.id}">
+          <div class="list-title">${title}</div>
+          <div class="list-meta">${meta}</div>
+        </button>`;
+      }).join("") || `<div class="muted">Регистраций пока нет</div>`;
+    }
+
+    function renderToggles() {
+      $$("[data-toggle]").forEach(group => {
+        const key = group.dataset.toggle;
+        group.querySelectorAll("button").forEach(button => {
+          button.classList.toggle("active", state.current?.[key] === button.dataset.value);
+        });
+      });
+    }
+
+    function renderClientFields() {
+      const ip = state.current.clientType === "ip";
+      $("#clientFields").innerHTML = ip ? [
+        formField("client.name", "Наименование ИП", "ИП Иванов Иван Иванович"),
+        formField("client.tradePoint", "Торговая точка", "Кофейня / магазин"),
+        formField("client.activity", "Вид деятельности"),
+        formField("client.email", "Email"),
+        formField("client.phone", "Телефон"),
+        formField("client.tradeAddress", "Адрес торговой точки"),
+        formField("client.qrPercent", "Процент QR"),
+        formField("client.dailyTurnover", "Дневной оборот"),
+        formField("client.actualAddress", "Фактический адрес проживания", "", true)
+      ].join("") : [
+        formField("client.fullName", "Полное наименование организации"),
+        formField("client.shortName", "Краткое наименование"),
+        formField("client.activity", "Вид деятельности"),
+        formField("client.email", "Email"),
+        formField("client.phone", "Телефон"),
+        formField("client.legalAddress", "Юридический адрес", "", true),
+        formField("client.actualAddress", "Фактический адрес", "", true),
+        formField("client.qrPercent", "Процент QR"),
+        formField("client.dailyTurnover", "Дневной оборот")
+      ].join("");
+    }
+
+    function renderBankFields() {
+      $("#bankFields").innerHTML = [
+        formField("bank.clientName", "Получатель"),
+        formField("bank.inn", "ИНН"),
+        formField("bank.okpo", "ОКПО"),
+        formField("bank.bank", "Банк"),
+        formField("bank.bik", "БИК"),
+        formField("bank.account", "Расчетный счет"),
+        formField("bank.address", "Адрес банка")
+      ].join("");
+      $("#directorFields").innerHTML = [
+        formField("director.fullName", "ФИО директора"),
+        formField("director.position", "Должность"),
+        formField("director.passport", "Паспорт"),
+        formField("director.phone", "Телефон")
+      ].join("");
+    }
+
+    function renderDocuments() {
+      $("#documentsList").innerHTML = (state.current.documents || []).map(doc => {
+        const fields = Object.entries(doc.extractedFields || {}).map(([key, value]) =>
+          `<div class="kv"><div class="small muted">${key}</div><b>${value}</b></div>`
+        ).join("");
+        return `<article class="doc-card">
+          <div class="doc-head">
+            <div><div class="doc-title">${doc.docTypeLabel}</div><div class="muted small">${doc.fileName} · ${Math.round((doc.size || 0) / 1024)} КБ</div></div>
+            <div class="pill">${doc.extractedText ? "Текст найден" : "Распознавание ожидает OCR"}</div>
+          </div>
+          <div class="extracted">${fields || `<span class="muted">Поля пока не найдены</span>`}</div>
+        </article>`;
+      }).join("") || `<div class="doc-card muted">Загрузите документы клиента. DOCX/TXT распознаются сразу, PDF и изображения сохраняются для ручной проверки.</div>`;
+    }
+
+    function renderFounders() {
+      $("#foundersList").innerHTML = (state.current.founders || []).map((founder, index) => `
+        <div class="doc-card">
+          <div class="doc-head"><b>Учредитель ${index + 1}</b><button class="ghost danger" data-remove-founder="${index}">Удалить</button></div>
+          <div class="grid">
+            <div class="field"><label>ФИО</label><input data-founder="${index}" data-key="fullName" value="${founder.fullName || ""}"></div>
+            <div class="field"><label>Доля</label><input data-founder="${index}" data-key="share" value="${founder.share || ""}"></div>
+            <div class="field"><label>Паспорт</label><input data-founder="${index}" data-key="passport" value="${founder.passport || ""}"></div>
+            <div class="field"><label>Телефон</label><input data-founder="${index}" data-key="phone" value="${founder.phone || ""}"></div>
+          </div>
+        </div>
+      `).join("") || `<div class="doc-card muted">Для ОсОО добавьте учредителей, если они нужны в договоре.</div>`;
+    }
+
+    function renderTerminals() {
+      $("#terminalsList").innerHTML = (state.current.terminals || []).map((terminal, index) => `
+        <div class="terminal-card">
+          <div class="terminal-head"><b>Терминал ${index + 1}</b><button class="ghost danger" data-remove-terminal="${index}">Удалить</button></div>
+          <div class="grid">
+            <div class="field"><label>Серийный номер</label><input data-terminal="${index}" data-key="serialNumber" value="${terminal.serialNumber || ""}"></div>
+            <div class="field"><label>Дата ввода</label><input type="date" data-terminal="${index}" data-key="commissioningDate" value="${terminal.commissioningDate || ""}"></div>
+            <div class="field"><label>Адрес</label><input data-terminal="${index}" data-key="address" value="${terminal.address || ""}"></div>
+            <div class="field"><label>Модель</label><input data-terminal="${index}" data-key="model" value="${terminal.model || ""}"></div>
+          </div>
+        </div>
+      `).join("") || `<div class="terminal-card muted">Добавьте терминалы, которые будут указаны в акте и договоре.</div>`;
+    }
+
+    function renderReview() {
+      const client = state.current.client || {};
+      $("#reviewBox").innerHTML = `
+        <h2>${client.fullName || client.name || client.shortName || "Клиент без названия"}</h2>
+        <div class="grid-3">
+          <div><div class="muted">Тип</div><b>${state.current.clientType === "osoo" ? "ОсОО" : "ИП"}</b></div>
+          <div><div class="muted">Договор</div><b>${state.current.contractType === "rent" ? "Аренда" : "Сервис"}</b></div>
+          <div><div class="muted">Статус</div><b>${state.current.status === "ready" ? "Готово" : "Черновик"}</b></div>
+          <div><div class="muted">Документов</div><b>${(state.current.documents || []).length}</b></div>
+          <div><div class="muted">Терминалов</div><b>${(state.current.terminals || []).length}</b></div>
+          <div><div class="muted">Банк</div><b>${state.current.bank?.bank || "-"}</b></div>
+        </div>`;
+      $("#downloadsList").innerHTML = (state.current.generated || []).map(doc =>
+        `<a href="${doc.downloadUrl}" target="_blank">${doc.title} · ${new Date(doc.generatedAt).toLocaleString("ru-RU")}</a>`
+      ).join("");
+    }
+
+    function renderAll() {
+      if (!state.current) state.current = defaultRegistration();
+      renderSteps();
+      renderList();
+      renderToggles();
+      renderClientFields();
+      renderBankFields();
+      renderDocuments();
+      renderFounders();
+      renderTerminals();
+      renderReview();
+    }
+
+    function upsertLocalRegistration(registration) {
+      if (!registration?.id) return;
+      const index = state.registrations.findIndex(item => item.id === registration.id);
+      if (index >= 0) state.registrations[index] = registration;
+      else state.registrations.unshift(registration);
+    }
+
+    function goToStep(step) {
+      state.step = Math.max(0, Math.min(steps.length - 1, Number(step) || 0));
+      if (state.current) state.current.step = state.step;
+      renderNavigation();
+      if (state.step === steps.length - 1) renderReview();
+      scheduleSave();
+    }
+
+    let saveTimer = null;
+    function scheduleSave(delay = 250) {
+      if (!state.current) return;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => saveCurrent(true), delay);
+    }
+
+    function setPath(path, value) {
+      const keys = path.split(".");
+      let target = state.current;
+      for (let i = 0; i < keys.length - 1; i++) {
+        target[keys[i]] ||= {};
+        target = target[keys[i]];
+      }
+      target[keys.at(-1)] = value;
+    }
+
+    function resetMissingRegistration() {
+      if (!state.current) return;
+      delete state.current.id;
+      state.current.documents = [];
+      state.current.generated = [];
+      state.current.createdAt = "";
+      state.current.updatedAt = "";
+      state.current.createdBy = "";
+      state.current.updatedBy = "";
+    }
+
+    async function saveCurrent(silent = false) {
+      if (!state.current) return false;
+      if (state.saving) {
+        state.pendingSave = true;
+        return true;
+      }
+      clearTimeout(saveTimer);
+      state.saving = true;
+      try {
+        state.current.step = state.step;
+        const body = JSON.stringify(state.current);
+        const result = state.current.id
+          ? await api(`/api/registrations/${encodeURIComponent(state.current.id)}`, { method: "PATCH", body })
+          : await api("/api/registrations", { method: "POST", body });
+        state.current = result.registration;
+        upsertLocalRegistration(state.current);
+        renderList();
+        if (!silent) setStatus("Сохранено");
+        return true;
+      } catch (error) {
+        if (String(error.message || "").includes("Регистрация не найдена")) {
+          try {
+            resetMissingRegistration();
+            const result = await api("/api/registrations", { method: "POST", body: JSON.stringify(state.current) });
+            state.current = result.registration;
+            upsertLocalRegistration(state.current);
+            renderList();
+            if (!silent) setStatus("Сохранено как новая регистрация");
+            return true;
+          } catch (retryError) {
+            setStatus(retryError.message, true);
+            return false;
+          }
+        }
+        setStatus(error.message, true);
+        return false;
+      } finally {
+        state.saving = false;
+        if (state.pendingSave) {
+          state.pendingSave = false;
+          scheduleSave(50);
+        }
+      }
+    }
+
+    async function loadRegistrations(selectFirst = true) {
+      const result = await api("/api/registrations");
+      state.registrations = result.registrations || [];
+      if (selectFirst && !state.current && state.registrations[0]) {
+        state.current = state.registrations[0];
+        state.step = Number(state.current.step || 0);
+      }
+      if (state.current?.id) {
+        const fresh = state.registrations.find(item => item.id === state.current.id);
+        if (fresh) state.current = fresh;
+        else resetMissingRegistration();
+      }
+      renderAll();
+    }
+
+    async function init() {
+      try {
+        const me = await api("/api/auth/me");
+        state.user = me.user;
+        $("#userBadge").textContent = me.user ? `${me.user.role === "admin" ? "Админ" : "Клиент"}: ${me.user.email}` : "Не выполнен вход";
+        $("#authWarning").classList.toggle("hidden", me.user?.role === "admin");
+        if (me.user?.role === "admin") await loadRegistrations();
+        renderAll();
+      } catch (error) {
+        $("#authWarning").classList.remove("hidden");
+        setStatus(error.message, true);
+      }
+    }
+
+    document.addEventListener("click", async event => {
+      const stepButton = event.target.closest("[data-step]");
+      if (stepButton) {
+        goToStep(stepButton.dataset.step);
+        return;
+      }
+      const toggle = event.target.closest("[data-toggle] button");
+      if (toggle) {
+        state.current[toggle.parentElement.dataset.toggle] = toggle.dataset.value;
+        renderAll();
+        saveCurrent(true);
+      }
+      const open = event.target.closest("[data-open]");
+      if (open) {
+        state.current = state.registrations.find(item => item.id === open.dataset.open);
+        state.step = Number(state.current.step || 0);
+        renderAll();
+      }
+      if (event.target.id === "newRegistrationBtn") {
+        state.current = defaultRegistration();
+        state.step = 0;
+        renderAll();
+      }
+      if (event.target.id === "refreshBtn") await loadRegistrations(false);
+      if (event.target.id === "saveBtn") await saveCurrent();
+      if (event.target.id === "prevBtn") {
+        goToStep(state.step - 1);
+        return;
+      }
+      if (event.target.id === "nextBtn") {
+        goToStep(state.step + 1);
+        return;
+      }
+      if (event.target.id === "addFounderBtn") {
+        state.current.founders ||= [];
+        state.current.founders.push({});
+        renderFounders();
+      }
+      if (event.target.id === "addTerminalBtn") {
+        state.current.terminals ||= [];
+        state.current.terminals.push({});
+        renderTerminals();
+      }
+      const removeFounder = event.target.closest("[data-remove-founder]");
+      if (removeFounder) {
+        state.current.founders.splice(Number(removeFounder.dataset.removeFounder), 1);
+        renderFounders();
+        saveCurrent(true);
+      }
+      const removeTerminal = event.target.closest("[data-remove-terminal]");
+      if (removeTerminal) {
+        state.current.terminals.splice(Number(removeTerminal.dataset.removeTerminal), 1);
+        renderTerminals();
+        saveCurrent(true);
+      }
+      if (event.target.id === "uploadDocBtn") {
+        const saved = await saveCurrent(true);
+        if (!saved || !state.current?.id) return;
+        const file = $("#docFile").files[0];
+        if (!file) return setStatus("Выберите файл", true);
+        const form = new FormData();
+        form.append("docType", $("#docType").value);
+        form.append("file", file);
+        try {
+          const result = await api(`/api/registrations/${encodeURIComponent(state.current.id)}/documents`, { method: "POST", body: form });
+          state.current = result.registration;
+          renderDocuments();
+          setStatus("Документ загружен");
+        } catch (error) {
+          setStatus(error.message, true);
+        }
+      }
+      const generate = event.target.closest("[data-generate]");
+      if (generate) {
+        const saved = await saveCurrent(true);
+        if (!saved || !state.current?.id) return;
+        try {
+          const result = await api(`/api/registrations/${encodeURIComponent(state.current.id)}/generate`, {
+            method: "POST",
+            body: JSON.stringify({ type: generate.dataset.generate })
+          });
+          state.current = result.registration;
+          renderReview();
+          setStatus("Документ сформирован");
+        } catch (error) {
+          setStatus(error.message, true);
+        }
+      }
+    });
+
+    document.addEventListener("input", event => {
+      const bind = event.target.dataset.bind;
+      if (bind) setPath(bind, event.target.value);
+      const founder = event.target.dataset.founder;
+      if (founder !== undefined) state.current.founders[Number(founder)][event.target.dataset.key] = event.target.value;
+      const terminal = event.target.dataset.terminal;
+      if (terminal !== undefined) state.current.terminals[Number(terminal)][event.target.dataset.key] = event.target.value;
+    });
+
+    window.addEventListener("beforeunload", () => saveCurrent(true));
+    init();
+  </script>
+</body>
+</html>
