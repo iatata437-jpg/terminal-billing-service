@@ -22,22 +22,18 @@ function read(filePath) {
   return fs.readFileSync(filePath, "utf8");
 }
 
-test("attack: client dashboard path waits on global /api/clients before role gate", () => {
+test("dashboard startup does not wait on a duplicate /api/clients request", () => {
   const source = read(mainDartPath);
   const dashboardMethod = source.slice(
     source.indexOf("Future<DashboardData> dashboard() async"),
     source.indexOf("Future<List<ClientSummary>> clients() async"),
   );
 
-  const clientsCall = dashboardMethod.indexOf("final loadedClients = await clients()");
-  const roleGate = dashboardMethod.indexOf("if (dashboard.user.role != 'admin') return dashboard");
-
-  assert.ok(clientsCall > -1, "dashboard() should contain the /api/clients fetch");
-  assert.ok(roleGate > -1, "dashboard() should contain the client role gate");
   assert.ok(
-    clientsCall < roleGate,
-    "a non-admin dashboard still waits on /api/clients before returning",
+    !dashboardMethod.includes("await clients()"),
+    "dashboard() must use clients returned by the fast dashboard endpoint",
   );
+  assert.match(dashboardMethod, /DashboardData\.fromJson\(payload\)/);
 });
 
 test("attack: app bootstrap performs network session load during initial widget render", () => {

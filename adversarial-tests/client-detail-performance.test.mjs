@@ -99,6 +99,14 @@ async function startVendotekMock() {
           owned_by: "02929",
           last_seen_at: "2026-08-24T10:00:00Z",
         },
+        {
+          unit_id: 96214,
+          sn: "221400020735",
+          tid: "96214",
+          address: "Отключенный автомат",
+          owned_by: "02929",
+          last_seen_at: "2024-01-01T00:00:00Z",
+        },
       ]));
       return;
     }
@@ -211,7 +219,7 @@ test("client detail preserves stored terminalCount when local terminal list is e
   assert.equal(result.json.terminals.length, 0);
 });
 
-test("client detail treats refresh=true as Vendotek refresh and returns terminal cards", async () => {
+test("client detail returns every attached terminal regardless of activity", async () => {
   const vendotekHost = await startVendotekMock();
   const client = {
     id: "client-a",
@@ -229,9 +237,17 @@ test("client detail treats refresh=true as Vendotek refresh and returns terminal
   const result = await getClientDetail(baseUrl, "client-a", "?refresh=true");
 
   assert.equal(result.response.status, 200);
-  assert.equal(result.json.client.terminalCount, 1);
-  assert.equal(result.json.terminals.length, 1);
+  assert.equal(result.json.client.terminalCount, 2);
+  assert.equal(result.json.terminals.length, 2);
   assert.equal(result.json.terminals[0].id, "96213");
   assert.equal(result.json.terminals[0].serialNumber, "221400020734");
   assert.equal(result.json.terminals[0].address, "Автомат 1");
+  assert.equal(result.json.terminals[1].id, "96214");
+  assert.equal(result.json.terminals[1].serialNumber, "221400020735");
+  assert.equal(result.json.terminals[1].address, "Отключенный автомат");
+
+  const cachedResult = await getClientDetail(baseUrl, "client-a");
+  assert.equal(cachedResult.response.status, 200);
+  assert.equal(cachedResult.json.client.terminalCount, 2);
+  assert.equal(cachedResult.json.terminals.length, 2);
 });

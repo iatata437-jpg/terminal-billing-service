@@ -93,7 +93,6 @@ const BILLING_MODES = {
   service: { label: "РћР±СЃР»СѓР¶РёРІР°РЅРёРµ", price: 450 }
 };
 const DEFAULT_BILLING_MODE = "rental";
-const CLIENT_TERMINAL_VISIBLE_DAYS = 14;
 
 const sessions = new Map();
 const rateBuckets = new Map();
@@ -2322,10 +2321,7 @@ function applyTerminalBilling(db, clientId, terminal) {
 }
 
 function isClientVisibleTerminal(terminal) {
-  if (terminal.status === "online") return true;
-  const lastSeenAt = Date.parse(terminal.lastSeen || "");
-  if (!Number.isFinite(lastSeenAt)) return false;
-  return Date.now() - lastSeenAt <= CLIENT_TERMINAL_VISIBLE_DAYS * 24 * 60 * 60 * 1000;
+  return Boolean(terminal && typeof terminal === "object");
 }
 
 async function loadClients(db, session, options = {}) {
@@ -2525,6 +2521,13 @@ async function buildDashboard(db, session, options = {}) {
   };
   let statsSync = null;
   let terminalAnalytics = null;
+  if (fastClientDashboard) {
+    const cachedStats = getCachedTerminalStats(db);
+    if (cachedStats) {
+      terminalStats = terminalStatsPayload(cachedStats);
+      statsSync = cachedStats.sync;
+    }
+  }
   if (!fastClientDashboard) try {
     terminalAnalytics = await fetchVendotekTerminalAnalytics(db, Boolean(options.force), options.analyticsFilters || {});
     const vendotekStats = {
@@ -2853,6 +2856,8 @@ async function loadClientTerminalsFromVendotek(db, session, clientId, options = 
     .filter(isClientVisibleTerminal);
 
   pruneTerminalBillingForClient(db, localClient.id, terminals);
+  localClient.terminals = terminals;
+  localClient.cachedTerminals = terminals;
   localClient.terminalCount = terminals.length;
   localClient.city = vendotekClient?.city || localClient.city || "";
   localClient.vendotekName = vendotekClient?.name || localClient.vendotekName || tms;

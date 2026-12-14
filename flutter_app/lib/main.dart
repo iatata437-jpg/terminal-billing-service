@@ -264,33 +264,7 @@ class CrmApi {
 
   Future<DashboardData> dashboard() async {
     final payload = await _request('GET', '/api/dashboard?fast=1');
-    var dashboard = DashboardData.fromJson(payload);
-    try {
-      final loadedClients = await clients();
-      if (loadedClients.isNotEmpty || dashboard.clients.isEmpty) {
-        dashboard = dashboard.copyWith(clients: loadedClients);
-      }
-    } catch (_) {
-      // Keep the dashboard open even if the client list route is unavailable.
-    }
-    if (dashboard.user.role != 'admin') return dashboard;
-    try {
-      final analyticsPayload = await _request(
-        'GET',
-        '/api/dashboard-analytics?refresh=1',
-      );
-      final analytics =
-          analyticsPayload['analytics'] as Map<String, dynamic>? ?? {};
-      final summary = analytics['summary'] as Map<String, dynamic>? ?? {};
-      if (summary.isNotEmpty) {
-        return dashboard.copyWith(
-          terminalStats: TerminalStats.fromJson(summary),
-        );
-      }
-    } catch (_) {
-      // Keep the fast dashboard usable while Vendotek analytics refreshes.
-    }
-    return dashboard;
+    return DashboardData.fromJson(payload);
   }
 
   Future<List<ClientSummary>> clients() async {
@@ -576,20 +550,20 @@ class CrmApi {
       if (_sessionId?.isNotEmpty == true) 'X-Session-Id': _sessionId!,
       if (body != null) 'Content-Type': 'application/json',
     };
-    final response = switch (method) {
-      'POST' => await _client.post(
+    final response = await (switch (method) {
+      'POST' => _client.post(
         uri,
         headers: headers,
         body: jsonEncode(body ?? {}),
       ),
-      'PATCH' => await _client.patch(
+      'PATCH' => _client.patch(
         uri,
         headers: headers,
         body: jsonEncode(body ?? {}),
       ),
-      'DELETE' => await _client.delete(uri, headers: headers),
-      _ => await _client.get(uri, headers: headers),
-    };
+      'DELETE' => _client.delete(uri, headers: headers),
+      _ => _client.get(uri, headers: headers),
+    }).timeout(const Duration(seconds: 20));
     final contentType = response.headers['content-type'] ?? '';
     final responseText = utf8.decode(response.bodyBytes);
     if (!contentType.contains('application/json')) {
